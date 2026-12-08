@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-main: #121514;
+  --color-bg-card: #1b201e;
+  --color-bg-sidebar: #161a19;
+  --color-accent: #2ea073;
+}
