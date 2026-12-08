@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 
 const API_URL = "http://127.0.0.1:8000/api/oglasi";
 
@@ -17,6 +17,47 @@ const noviOglas = ref({
   lokacija: "Mostar - Centar",
   kontakt: "",
 });
+
+const obavijest = ref({
+  vidljiva: false,
+  tekst: "",
+  tip: "uspjeh",
+});
+
+let tajmerObavijesti = null;
+
+function prikaziObavijest(tekst, tip = "uspjeh") {
+  obavijest.value = { vidljiva: true, tekst, tip };
+
+  if (tajmerObavijesti) {
+    clearTimeout(tajmerObavijesti);
+  }
+
+  tajmerObavijesti = setTimeout(() => {
+    obavijest.value.vidljiva = false;
+  }, 3000);
+}
+
+function resetirajFormu() {
+  noviOglas.value = {
+    naslov: "",
+    opis: "",
+    kategorija: "Dom i namještaj",
+    tip: "Besplatno",
+    lokacija: "Mostar - Centar",
+    kontakt: "",
+  };
+}
+
+function zatvoriModal() {
+  otvorenModal.value = false;
+}
+
+function rukujTipkom(e) {
+  if (e.key === "Escape" && otvorenModal.value) {
+    zatvoriModal();
+  }
+}
 
 async function dohvatiOglase() {
   ucitavanje.value = true;
@@ -53,24 +94,52 @@ async function spremiOglas() {
     const kreirani = await odgovor.json();
     oglasi.value.unshift(kreirani);
 
-    noviOglas.value = {
-      naslov: "",
-      opis: "",
-      kategorija: "Dom i namještaj",
-      tip: "Besplatno",
-      lokacija: "Mostar - Centar",
-      kontakt: "",
-    };
-    otvorenModal.value = false;
+    resetirajFormu();
+    zatvoriModal();
+    prikaziObavijest("Oglas je uspješno objavljen!", "uspjeh");
   } catch (err) {
-    greska.value = "Oglas nije spremljen. Provjeri sva polja i vezu s backendom.";
+    const poruka = "Oglas nije spremljen. Provjeri sva polja i vezu s backendom.";
+    greska.value = poruka;
+    prikaziObavijest(poruka, "greska");
   } finally {
     spremanje.value = false;
   }
 }
 
+async function obrisiOglas(id) {
+  if (!confirm("Jesi li siguran da želiš obrisati ovaj oglas?")) {
+    return;
+  }
+
+  greska.value = "";
+  try {
+    const odgovor = await fetch(`${API_URL}/${id}`, {
+      method: "DELETE",
+    });
+
+    if (!odgovor.ok) {
+      throw new Error("Greška pri brisanju oglasa.");
+    }
+
+    oglasi.value = oglasi.value.filter((oglas) => oglas.id !== id);
+    prikaziObavijest("Oglas je uspješno obrisan!", "uspjeh");
+  } catch (err) {
+    const poruka = "Oglas nije obrisan. Provjeri vezu s backendom.";
+    greska.value = poruka;
+    prikaziObavijest(poruka, "greska");
+  }
+}
+
 onMounted(() => {
   dohvatiOglase();
+  window.addEventListener("keydown", rukujTipkom);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("keydown", rukujTipkom);
+  if (tajmerObavijesti) {
+    clearTimeout(tajmerObavijesti);
+  }
 });
 </script>
 
@@ -123,9 +192,17 @@ onMounted(() => {
             <p class="text-sm text-slate-300">{{ oglas.opis }}</p>
           </div>
 
-          <div class="border-t border-slate-800 pt-3 text-xs text-slate-400 flex items-center justify-between">
+          <div class="border-t border-slate-800 pt-3 text-xs text-slate-400 flex items-center justify-between gap-2">
             <span>{{ oglas.lokacija }}</span>
-            <span class="text-slate-200 font-medium">{{ oglas.kontakt }}</span>
+            <div class="flex items-center gap-3">
+              <span class="text-slate-200 font-medium">{{ oglas.kontakt }}</span>
+              <button
+                @click="obrisiOglas(oglas.id)"
+                class="text-red-400 hover:text-red-300 font-medium cursor-pointer"
+              >
+                Obriši
+              </button>
+            </div>
           </div>
         </article>
       </div>
@@ -134,6 +211,7 @@ onMounted(() => {
     <!-- Modal za objavu novog oglasa -->
     <div
       v-if="otvorenModal"
+      @click.self="zatvoriModal"
       class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
     >
       <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-6">
@@ -214,7 +292,7 @@ onMounted(() => {
           <div class="flex justify-end gap-2 pt-3">
             <button
               type="button"
-              @click="otvorenModal = false"
+              @click="zatvoriModal"
               class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm text-slate-300 cursor-pointer"
             >
               Odustani
@@ -230,5 +308,28 @@ onMounted(() => {
         </form>
       </div>
     </div>
+
+    <!-- Snackbar obavijest -->
+    <Transition
+      enter-active-class="transition duration-200 ease-out"
+      enter-from-class="translate-y-4 opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-150 ease-in"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="translate-y-4 opacity-0"
+    >
+      <div
+        v-if="obavijest.vidljiva"
+        :class="
+          obavijest.tip === 'greska'
+            ? 'bg-red-900/95 border-red-600 text-red-100'
+            : 'bg-emerald-900/95 border-emerald-500 text-emerald-100'
+        "
+        class="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xl"
+      >
+        <span>{{ obavijest.tip === "greska" ? "⚠️" : "✓" }}</span>
+        <span>{{ obavijest.tekst }}</span>
+      </div>
+    </Transition>
   </div>
 </template>

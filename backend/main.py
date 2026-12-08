@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from database import dohvati_konekciju, inicijaliziraj_bazu
@@ -65,3 +65,17 @@ def kreiraj_oglas(oglas: NoviOglas):
     kreirani = konekcija.execute("SELECT * FROM oglasi WHERE id = ?", (novi_id,)).fetchone()
     konekcija.close()
     return dict(kreirani)
+
+@app.delete("/api/oglasi/{oglas_id}")
+def obrisi_oglas(oglas_id: int):
+    konekcija = dohvati_konekciju()
+    kursor = konekcija.cursor()
+    kursor.execute("DELETE FROM oglasi WHERE id = ?", (oglas_id,))
+    konekcija.commit()
+    obrisano = kursor.rowcount
+    konekcija.close()
+
+    if obrisano == 0:
+        raise HTTPException(status_code=404, detail="Oglas nije pronađen")
+
+    return {"poruka": "Oglas je uspješno obrisan"}
