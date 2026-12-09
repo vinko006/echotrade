@@ -2,7 +2,6 @@ import secrets
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 from database import dohvati_konekciju, inicijaliziraj_bazu, sifriraj_lozinku
 from models import RegistracijaKorisnika, PrijavaKorisnika, NoviOglas, AzurirajOglas
 
@@ -34,6 +33,17 @@ def dohvati_trenutnog_korisnika(authorization: Optional[str]) -> dict:
     if not korisnik:
         raise HTTPException(status_code=401, detail="Sesija je istekla ili nije valjana.")
     return korisnik
+
+
+def normaliziraj_sliku(slika_url: str | None) -> str | None:
+    if not slika_url:
+        return None
+    cist = slika_url.strip()
+    if not cist:
+        return None
+    if cist.startswith("http://") or cist.startswith("https://"):
+        return cist
+    raise HTTPException(status_code=400, detail="URL slike mora počinjati s http:// ili https://")
 
 
 @app.get("/api/status")
@@ -113,28 +123,36 @@ def dohvati_oglase():
 @app.post("/api/oglasi", status_code=201)
 def kreiraj_oglas(oglas: NoviOglas, authorization: Optional[str] = Header(default=None)):
     korisnik = dohvati_trenutnog_korisnika(authorization)
+    cista_slika = normaliziraj_sliku(oglas.slika_url)
 
     konekcija = dohvati_konekciju()
     kursor = konekcija.cursor()
     kursor.execute(
         """
-        INSERT INTO oglasi (naslov, opis, kategorija, tip, lokacija, kontakt, korisnik_id, autor_ime)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO oglasi (
+            naslov, opis, kategorija, tip, stanje, slika_url,
+            lokacija, kontakt, status, korisnik_id, autor_ime
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             oglas.naslov.strip(),
             oglas.opis.strip(),
             oglas.kategorija,
             oglas.tip,
+            oglas.stanje or "Korišteno",
+            cista_slika,
             oglas.lokacija.strip(),
             oglas.kontakt.strip(),
+            oglas.status or "Aktivan",
             korisnik["id"],
             korisnik["korisnicko_ime"],
         ),
     )
+
     konekcija.commit()
     novi_id = kursor.lastrowid
-    kreirani = konekcija.execute("SELECT * FROM oglasi WHERE id = ?", (novi_id,)).fetchone()
+    kreirani = kursor.execute("SELECT * FROM oglasi WHERE id = ?", (novi_id,)).fetchone()
     konekcija.close()
     return dict(kreirani)
 
@@ -162,6 +180,7 @@ def obrisi_oglas(oglas_id: int, authorization: Optional[str] = Header(default=No
 
     return {"poruka": "Oglas je uspješno obrisan"}
 
+
 @app.put("/api/oglasi/{oglas_id}")
 def azuriraj_oglas(
     oglas_id: int,
@@ -174,7 +193,7 @@ def azuriraj_oglas(
     kursor = konekcija.cursor()
     postojeci = kursor.execute("SELECT * FROM oglasi WHERE id = ?", (oglas_id,)).fetchone()
 
-    if not possojeci:
+    if not postojeci:
         konekcija.close()
         raise HTTPException(status_code=404, detail="Oglas nije pronađen")
 
@@ -183,10 +202,12 @@ def azuriraj_oglas(
         konekcija.close()
         raise HTTPException(status_code=403, detail="Nemate dozvolu za ažuriranje tuđeg oglasa")
 
+    cista_slika = normaliziraj_sliku(oglas.slika_url)
     kursor.execute(
         """
         UPDATE oglasi
-        SET naslov = ?, opis = ?, kategorija = ?, tip = ?, lokacija = ?, kontakt = ?
+        SET naslov = ?, opis = ?, kategorija = ?, tip = ?, stanje = ?,
+            slika_url = ?, lokacija = ?, kontakt = ?, status = ?
         WHERE id = ?
         """,
         (
@@ -194,11 +215,15 @@ def azuriraj_oglas(
             oglas.opis.strip(),
             oglas.kategorija,
             oglas.tip,
+            oglas.stanje or "Korišteno",
+            cista_slika,
             oglas.lokacija.strip(),
             oglas.kontakt.strip(),
-            oglas_id
+            oglas.status or "Aktivan",
+            oglas_id,
         ),
     )
+
     konekcija.commit()
 
     azurirani = kursor.execute("SELECT * FROM oglasi WHERE id = ?", (oglas_id,)).fetchone()

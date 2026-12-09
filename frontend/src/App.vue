@@ -7,6 +7,14 @@ const API_OGLASI = `${API_BASE}/oglasi`;
 const oglasi = ref([]);
 const ucitavanje = ref(false);
 const greska = ref("");
+const neispravneSlike = ref({});
+
+// Pretraga i filteri
+const pojamPretrage = ref("");
+const odabranaKategorija = ref("Sve");
+const odabraniTip = ref("Svi");
+const odabraniStatus = ref("Svi");
+const samoMojiOglasi = ref(false);
 
 // Auth stanje
 const token = ref(localStorage.getItem("echotrade_token") || "");
@@ -25,14 +33,17 @@ const authForma = ref({
 // Modal novog / uređivanog oglasa
 const otvorenModal = ref(false);
 const spremanje = ref(false);
-const uredjivanjeId = ref(null); // null = novi oglas, broj = ID oglasa koji uređujemo
+const uredjivanjeId = ref(null);
 const formaOglasa = ref({
   naslov: "",
   opis: "",
   kategorija: "Dom i namještaj",
   tip: "Besplatno",
+  stanje: "Korišteno",
+  slika_url: "",
   lokacija: "Mostar - Centar",
   kontakt: "",
+  status: "Aktivan",
 });
 
 // Snackbar obavijest
@@ -74,6 +85,7 @@ function spremiSesiju(noviToken, korisnikPodaci) {
 function ocistiSesiju() {
   token.value = "";
   trenutniKorisnik.value = null;
+  samoMojiOglasi.value = false;
   localStorage.removeItem("echotrade_token");
   localStorage.removeItem("echotrade_korisnik");
 }
@@ -84,6 +96,67 @@ function imaPravoNaOglas(oglas) {
   return oglas.korisnik_id === trenutniKorisnik.value.id;
 }
 
+function oznaciGreskuSlike(id) {
+  neispravneSlike.value[id] = true;
+}
+
+const aktivniFilteri = computed(() => {
+  return (
+    pojamPretrage.value.trim() !== "" ||
+    odabranaKategorija.value !== "Sve" ||
+    odabraniTip.value !== "Svi" ||
+    odabraniStatus.value !== "Svi" ||
+    samoMojiOglasi.value
+  );
+});
+
+const filtriraniOglasi = computed(() => {
+  const upit = pojamPretrage.value.trim().toLowerCase();
+
+  return oglasi.value.filter((oglas) => {
+    if (
+      samoMojiOglasi.value &&
+      (!trenutniKorisnik.value || oglas.korisnik_id !== trenutniKorisnik.value.id)
+    ) {
+      return false;
+    }
+
+    if (
+      odabranaKategorija.value !== "Sve" &&
+      oglas.kategorija !== odabranaKategorija.value
+    ) {
+      return false;
+    }
+
+    if (odabraniTip.value !== "Svi" && oglas.tip !== odabraniTip.value) {
+      return false;
+    }
+
+    const trenutniStatus = oglas.status || "Aktivan";
+    if (odabraniStatus.value !== "Svi" && trenutniStatus !== odabraniStatus.value) {
+      return false;
+    }
+
+    if (upit) {
+      const stanje = oglas.stanje || "Korišteno";
+      const tekst = `${oglas.naslov} ${oglas.opis} ${oglas.lokacija} ${oglas.autor_ime || ""} ${trenutniStatus} ${stanje}`.toLowerCase();
+      if (!tekst.includes(upit)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+});
+
+function ocistiFiltere() {
+  pojamPretrage.value = "";
+  odabranaKategorija.value = "Sve";
+  odabraniTip.value = "Svi";
+  odabraniStatus.value = "Svi";
+  samoMojiOglasi.value = false;
+}
+
 function resetirajFormu() {
   uredjivanjeId.value = null;
   formaOglasa.value = {
@@ -91,8 +164,11 @@ function resetirajFormu() {
     opis: "",
     kategorija: "Dom i namještaj",
     tip: "Besplatno",
+    stanje: "Korišteno",
+    slika_url: "",
     lokacija: "Mostar - Centar",
     kontakt: "",
+    status: "Aktivan",
   };
 }
 
@@ -119,8 +195,11 @@ function otvoriModalUredjivanja(oglas) {
     opis: oglas.opis,
     kategorija: oglas.kategorija,
     tip: oglas.tip,
+    stanje: oglas.stanje || "Korišteno",
+    slika_url: oglas.slika_url || "",
     lokacija: oglas.lokacija,
     kontakt: oglas.kontakt,
+    status: oglas.status || "Aktivan",
   };
   otvorenModal.value = true;
 }
@@ -204,6 +283,7 @@ async function dohvatiOglase() {
     if (!odgovor.ok) {
       throw new Error("Greška pri dohvaćanju oglasa.");
     }
+    neispravneSlike.value = {};
     oglasi.value = await odgovor.json();
   } catch (err) {
     greska.value = "Nije moguće dohvatiti oglase. Provjeri radi li backend na portu 8000.";
@@ -230,6 +310,8 @@ async function spremiOglas() {
     if (!odgovor.ok) {
       throw new Error(podaci.detail || "Greška pri spremanju oglasa.");
     }
+
+    delete neispravneSlike.value[podaci.id];
 
     if (jeUredjivanje) {
       const indeks = oglasi.value.findIndex((o) => o.id === uredjivanjeId.value);
@@ -355,6 +437,85 @@ onUnmounted(() => {
         </div>
       </header>
 
+      <!-- Traka za pretragu i filtere -->
+      <section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-6">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div class="md:col-span-4">
+            <input
+              v-model="pojamPretrage"
+              type="text"
+              placeholder="Pretraži po naslovu, opisu, lokaciji ili autoru..."
+              class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white placeholder-slate-400"
+            />
+          </div>
+
+          <div class="md:col-span-3">
+            <select
+              v-model="odabranaKategorija"
+              class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+            >
+              <option value="Sve">Sve kategorije</option>
+              <option value="Dom i namještaj">Dom i namještaj</option>
+              <option value="Elektronika">Elektronika</option>
+              <option value="Knjige i faks">Knjige i faks</option>
+              <option value="Odjeća i obuća">Odjeća i obuća</option>
+              <option value="Ostalo">Ostalo</option>
+            </select>
+          </div>
+
+          <div class="md:col-span-2">
+            <select
+              v-model="odabraniTip"
+              class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+            >
+              <option value="Svi">Svi tipovi</option>
+              <option value="Besplatno">Besplatno</option>
+              <option value="Razmjena">Razmjena</option>
+            </select>
+          </div>
+
+          <div class="md:col-span-3">
+            <select
+              v-model="odabraniStatus"
+              class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+            >
+              <option value="Svi">Svi statusi</option>
+              <option value="Aktivan">Aktivan</option>
+              <option value="Završeno">Završeno</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-slate-800/80 text-xs">
+          <div class="flex flex-wrap items-center gap-4">
+            <span class="text-slate-400">
+              Prikazano <strong class="text-slate-200">{{ filtriraniOglasi.length }}</strong> od
+              <strong class="text-slate-200">{{ oglasi.length }}</strong> oglasa
+            </span>
+
+            <label
+              v-if="trenutniKorisnik"
+              class="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none"
+            >
+              <input
+                v-model="samoMojiOglasi"
+                type="checkbox"
+                class="rounded border-slate-600 bg-slate-800 text-emerald-500 cursor-pointer"
+              />
+              <span>Samo moji oglasi</span>
+            </label>
+          </div>
+
+          <button
+            v-if="aktivniFilteri"
+            @click="ocistiFiltere"
+            class="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+          >
+            Očisti filtere
+          </button>
+        </div>
+      </section>
+
       <!-- Poruka o grešci -->
       <div
         v-if="greska"
@@ -370,24 +531,61 @@ onUnmounted(() => {
         Trenutno nema objavljenih oglasa. Klikni na <strong>+ Objavi oglas</strong> i dodaj prvi!
       </div>
 
+      <div v-else-if="filtriraniOglasi.length === 0" class="text-slate-400">
+        Nema oglasa koji odgovaraju odabranim filterima.
+        <button
+          @click="ocistiFiltere"
+          class="text-emerald-400 hover:underline ml-1 cursor-pointer"
+        >
+          Prikaži sve oglase
+        </button>
+      </div>
+
       <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <article
-          v-for="oglas in oglasi"
+          v-for="oglas in filtriraniOglasi"
           :key="oglas.id"
           class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3"
         >
           <div>
+            <img
+              v-if="oglas.slika_url && !neispravneSlike[oglas.id]"
+              :src="oglas.slika_url"
+              :alt="oglas.naslov"
+              @error="oznaciGreskuSlike(oglas.id)"
+              class="w-full h-40 object-cover rounded-lg mb-3 bg-slate-800"
+            />
+
             <div class="flex items-center justify-between gap-2 mb-2">
-              <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
-                {{ oglas.tip }}
-              </span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
+                  {{ oglas.tip }}
+                </span>
+                <span
+                  class="text-xs px-2 py-0.5 rounded-full font-medium"
+                  :class="
+                    (oglas.status || 'Aktivan') === 'Završeno'
+                      ? 'bg-slate-700/70 text-slate-300'
+                      : 'bg-sky-500/15 text-sky-300'
+                  "
+                >
+                  {{ oglas.status || "Aktivan" }}
+                </span>
+              </div>
               <span class="text-xs text-slate-400">{{ oglas.kategorija }}</span>
             </div>
+
             <h2 class="text-lg font-semibold text-white mb-1">{{ oglas.naslov }}</h2>
             <p class="text-sm text-slate-300 mb-2">{{ oglas.opis }}</p>
-            <p class="text-xs text-emerald-400/90">
-              Objavio: <span class="font-medium">{{ oglas.autor_ime || "Korisnik" }}</span>
-            </p>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="text-emerald-400/90">
+                Objavio: <strong class="font-medium">{{ oglas.autor_ime || "Korisnik" }}</strong>
+              </span>
+              <span class="text-slate-400">
+                Stanje: <strong class="text-slate-200 font-medium">{{ oglas.stanje || "Korišteno" }}</strong>
+              </span>
+            </div>
           </div>
 
           <div class="border-t border-slate-800 pt-3 text-xs text-slate-400 flex items-center justify-between gap-2">
@@ -502,7 +700,7 @@ onUnmounted(() => {
       @click.self="zatvoriModale"
       class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
     >
-      <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-6">
+      <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
         <h2 class="text-xl font-bold text-white mb-4">
           {{ uredjivanjeId !== null ? "Uredi oglas" : "Novi oglas" }}
         </h2>
@@ -530,7 +728,7 @@ onUnmounted(() => {
             ></textarea>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-xs text-slate-400 mb-1">Kategorija</label>
               <select
@@ -555,17 +753,52 @@ onUnmounted(() => {
                 <option>Razmjena</option>
               </select>
             </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Stanje</label>
+              <select
+                v-model="formaOglasa.stanje"
+                class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+              >
+                <option>Novo</option>
+                <option>Kao novo</option>
+                <option>Korišteno</option>
+              </select>
+            </div>
           </div>
 
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Lokacija (Mostar)</label>
+            <label class="block text-xs text-slate-400 mb-1">URL slike (opcionalno)</label>
             <input
-              v-model="formaOglasa.lokacija"
-              type="text"
-              required
-              placeholder="npr. Mostar - Centar, Rondo, Bijeli Brijeg..."
+              v-model="formaOglasa.slika_url"
+              type="url"
+              placeholder="https://..."
               class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
             />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Lokacija (Mostar)</label>
+              <input
+                v-model="formaOglasa.lokacija"
+                type="text"
+                required
+                placeholder="npr. Mostar - Centar, Rondo..."
+                class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Status oglasa</label>
+              <select
+                v-model="formaOglasa.status"
+                class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+              >
+                <option>Aktivan</option>
+                <option>Završeno</option>
+              </select>
+            </div>
           </div>
 
           <div>

@@ -16,8 +16,19 @@ class NoviOglas(BaseModel):
     opis: str = Field(..., min_length=3, max_length=1000)
     kategorija: str
     tip: str
+    stanje: str = Field(default="Koristeno")
+    slika_url: str = Field(default=None, max_length=500)
     lokacija: str
     kontakt: str
+    status: str = Field(default="Aktivan")
 
 class AzurirajOglas(BaseModel):
-    pass
+    naslov: str = Field(..., min_length=2, max_length=100)
+    opis: str = Field(..., min_length=3, max_length=1000)
+    kategorija: str
+    tip: str
+    stanje: str = Field(default="Korišteno")
+    slika_url: str | None = Field(default=None, max_length=500)
+    lokacija: str
+    kontakt: str
+    status: str = Field(default="Aktivan")

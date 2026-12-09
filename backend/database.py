@@ -36,8 +36,11 @@ def inicijaliziraj_bazu():
             opis TEXT NOT NULL,
             kategorija TEXT NOT NULL,
             tip TEXT NOT NULL,
+            stanje TEXT NOT NULL DEFAULT 'Koristeno',
+            slika_url TEXT,
             lokacija TEXT NOT NULL,
             kontakt TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'aktivno',
             korisnik_id INTEGER,
             autor_ime TEXT NOT NULL DEFAULT 'Korisnik',
             datum_objave TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -53,6 +56,12 @@ def inicijaliziraj_bazu():
         kursor.execute("ALTER TABLE oglasi ADD COLUMN korisnik_id INTEGER")
     if "autor_ime" not in postojeci_stupci:
         kursor.execute("ALTER TABLE oglasi ADD COLUMN autor_ime TEXT NOT NULL DEFAULT 'Korisnik'")
+    if "status" not in postojeci_stupci:
+        kursor.execute("ALTER TABLE oglasi ADD COLUMN status TEXT NOT NULL DEFAULT 'Aktivan'")
+    if "stanje" not in postojeci_stupci:
+        kursor.execute("ALTER TABLE oglasi ADD COLUMN stanje TEXT NOT NULL DEFAULT 'Korišteno'")
+    if "slika_url" not in postojeci_stupci:
+        kursor.execute("ALTER TABLE oglasi ADD COLUMN slika_url TEXT")
 
     # 3. Početni računi za testiranje (kreiraju se samo ako već ne postoje)
     pocetni_korisnici = [
