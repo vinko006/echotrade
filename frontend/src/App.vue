@@ -4,6 +4,14 @@ import { ref, computed, onMounted, onUnmounted } from "vue";
 const API_BASE = "http://127.0.0.1:8000/api";
 const API_OGLASI = `${API_BASE}/oglasi`;
 
+const kategorije = [
+  "Dom i namještaj",
+  "Elektronika",
+  "Knjige i faks",
+  "Odjeća i obuća",
+  "Ostalo",
+];
+
 const oglasi = ref([]);
 const ucitavanje = ref(false);
 const greska = ref("");
@@ -99,6 +107,25 @@ function imaPravoNaOglas(oglas) {
 function oznaciGreskuSlike(id) {
   neispravneSlike.value[id] = true;
 }
+
+// Brze statistike za Hero sekciju
+const aktivniOglasiBroj = computed(
+  () => oglasi.value.filter((o) => (o.status || "Aktivan") === "Aktivan").length
+);
+
+const besplatniOglasiBroj = computed(
+  () =>
+    oglasi.value.filter(
+      (o) => (o.status || "Aktivan") === "Aktivan" && o.tip === "Besplatno"
+    ).length
+);
+
+const razmjenaOglasiBroj = computed(
+  () =>
+    oglasi.value.filter(
+      (o) => (o.status || "Aktivan") === "Aktivan" && o.tip === "Razmjena"
+    ).length
+);
 
 const aktivniFilteri = computed(() => {
   return (
@@ -249,7 +276,7 @@ async function posaljiAuth() {
 
     const poruka =
       authNacin.value === "prijava"
-        ? `Dobrodošao, ${podaci.korisnik.korisnicko_ime}!`
+        ? `Dobrodošao, ${podaci.korisnicko_ime}!`
         : `Račun ${podaci.korisnik.korisnicko_ime} je uspješno kreiran!`;
     prikaziObavijest(poruka, "uspjeh");
   } catch (err) {
@@ -379,22 +406,34 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-950 text-slate-100 p-6">
-    <div class="max-w-5xl mx-auto">
-      <!-- Zaglavlje -->
-      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-6">
-        <div>
-          <h1 class="text-2xl font-bold text-emerald-400">EchoTrade</h1>
-          <p class="text-sm text-slate-400">Lokalna razmjena i poklanjanje u Mostaru</p>
+  <div class="min-h-screen bg-slate-950 text-slate-100">
+    <!-- Ljepljiva navigacijska traka -->
+    <header class="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/85 backdrop-blur-md">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-sm">
+            ⇄
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+                Echo<span class="text-emerald-400">Trade</span>
+              </h1>
+              <span class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700/80">
+                Mostar
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 hidden sm:block">Lokalna razmjena i poklanjanje</p>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
           <template v-if="trenutniKorisnik">
-            <div class="text-xs bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
-              <span class="text-slate-400">Prijavljen: </span>
+            <div class="text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+              <span class="text-slate-400 hidden md:inline">Prijavljen:</span>
               <span class="font-semibold text-white">{{ trenutniKorisnik.korisnicko_ime }}</span>
               <span
-                class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                class="px-2 py-0.5 rounded-full text-[11px] font-medium"
                 :class="
                   trenutniKorisnik.uloga === 'admin'
                     ? 'bg-amber-500/20 text-amber-300'
@@ -407,7 +446,7 @@ onUnmounted(() => {
 
             <button
               @click="odjaviSe"
-              class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg cursor-pointer"
+              class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition cursor-pointer"
             >
               Odjava
             </button>
@@ -416,13 +455,13 @@ onUnmounted(() => {
           <template v-else>
             <button
               @click="otvoriAuth('prijava')"
-              class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium px-3.5 py-2 rounded-lg cursor-pointer"
+              class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition cursor-pointer"
             >
               Prijava
             </button>
             <button
               @click="otvoriAuth('registracija')"
-              class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-sm font-medium px-3.5 py-2 rounded-lg cursor-pointer"
+              class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition cursor-pointer"
             >
               Registracija
             </button>
@@ -430,12 +469,77 @@ onUnmounted(() => {
 
           <button
             @click="otvoriModalNovogOglasa"
-            class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold px-4 py-2 rounded-lg cursor-pointer"
+            class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm shadow-emerald-500/20 transition cursor-pointer"
           >
             + Objavi oglas
           </button>
         </div>
-      </header>
+      </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6">
+      <!-- Hero sekcija i brze kategorije -->
+      <section class="relative overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-emerald-500/10 via-slate-900 to-slate-900 p-5 sm:p-6 mb-6">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div class="max-w-xl">
+            <span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full mb-3">
+              Zajednica u Mostaru
+            </span>
+            <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white mb-2">
+              Pokloni višak ili zamijeni ono što ti treba
+            </h2>
+            <p class="text-sm text-slate-300 leading-relaxed">
+              Pronađi knjige za faks, opremu, namještaj ili sitnice u svom kvartu — brzo, jednostavno i bez posrednika.
+            </p>
+          </div>
+
+          <!-- Brze statistike -->
+          <div class="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
+            <div class="rounded-xl bg-slate-950/70 border border-slate-800/90 px-3.5 py-3 text-center">
+              <div class="text-lg sm:text-xl font-bold text-white">{{ aktivniOglasiBroj }}</div>
+              <div class="text-[11px] text-slate-400">Aktivnih</div>
+            </div>
+            <div class="rounded-xl bg-slate-950/70 border border-slate-800/90 px-3.5 py-3 text-center">
+              <div class="text-lg sm:text-xl font-bold text-emerald-400">{{ besplatniOglasiBroj }}</div>
+              <div class="text-[11px] text-slate-400">Besplatno</div>
+            </div>
+            <div class="rounded-xl bg-slate-950/70 border border-slate-800/90 px-3.5 py-3 text-center">
+              <div class="text-lg sm:text-xl font-bold text-sky-400">{{ razmjenaOglasiBroj }}</div>
+              <div class="text-[11px] text-slate-400">Razmjena</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Brzi čipovi kategorija -->
+        <div class="mt-5 pt-4 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            @click="odabranaKategorija = 'Sve'"
+            class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer"
+            :class="
+              odabranaKategorija === 'Sve'
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 border border-slate-700/70'
+            "
+          >
+            Sve
+          </button>
+          <button
+            v-for="kat in kategorije"
+            :key="kat"
+            type="button"
+            @click="odabranaKategorija = kat"
+            class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer"
+            :class="
+              odabranaKategorija === kat
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 border border-slate-700/70'
+            "
+          >
+            {{ kat }}
+          </button>
+        </div>
+      </section>
 
       <!-- Traka za pretragu i filtere -->
       <section class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 mb-6">
@@ -455,11 +559,7 @@ onUnmounted(() => {
               class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
             >
               <option value="Sve">Sve kategorije</option>
-              <option value="Dom i namještaj">Dom i namještaj</option>
-              <option value="Elektronika">Elektronika</option>
-              <option value="Knjige i faks">Knjige i faks</option>
-              <option value="Odjeća i obuća">Odjeća i obuća</option>
-              <option value="Ostalo">Ostalo</option>
+              <option v-for="kat in kategorije" :key="kat" :value="kat">{{ kat }}</option>
             </select>
           </div>
 
@@ -610,7 +710,7 @@ onUnmounted(() => {
           </div>
         </article>
       </div>
-    </div>
+    </main>
 
     <!-- Modal za prijavu i registraciju -->
     <div
@@ -735,11 +835,7 @@ onUnmounted(() => {
                 v-model="formaOglasa.kategorija"
                 class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
               >
-                <option>Dom i namještaj</option>
-                <option>Elektronika</option>
-                <option>Knjige i faks</option>
-                <option>Odjeća i obuća</option>
-                <option>Ostalo</option>
+                <option v-for="kat in kategorije" :key="kat" :value="kat">{{ kat }}</option>
               </select>
             </div>
 
