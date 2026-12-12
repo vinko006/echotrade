@@ -20,9 +20,84 @@ app.add_middleware(
 aktivne_sesije: dict[str, dict] = {}
 
 
+def napuni_pocetne_podatke():
+    konekcija = dohvati_konekciju()
+    kursor = konekcija.cursor()
+
+    # 1. Ubaci testne račune samo ako nema nijednog korisnika u bazi
+    broj_korisnika = kursor.execute("SELECT COUNT(*) FROM korisnici").fetchone()[0]
+    if broj_korisnika == 0:
+        korisnici_za_seed = [
+            ("admin", sifriraj_lozinku("admin123"), "admin"),
+            ("Korisnik123", sifriraj_lozinku("lozinka123"), "korisnik"),
+        ]
+        kursor.executemany(
+            "INSERT INTO korisnici (korisnicko_ime, lozinka_hash, uloga) VALUES (?, ?, ?)",
+            korisnici_za_seed,
+        )
+        konekcija.commit()
+
+    # Dohvati postojećeg korisnika za povezivanje početnih oglasa
+    korisnik_red = kursor.execute(
+        "SELECT id, korisnicko_ime FROM korisnici WHERE LOWER(korisnicko_ime) = LOWER(?)",
+        ("Korisnik123",),
+    ).fetchone()
+    if not korisnik_red:
+        korisnik_red = kursor.execute("SELECT id, korisnicko_ime FROM korisnici LIMIT 1").fetchone()
+
+    autor_id = korisnik_red["id"] if korisnik_red else 1
+    autor_ime = korisnik_red["korisnicko_ime"] if korisnik_red else "Korisnik123"
+
+    # 2. Ubaci početne oglase samo ako nema nijednog oglasa u bazi
+    broj_oglasa = kursor.execute("SELECT COUNT(*) FROM oglasi").fetchone()[0]
+    if broj_oglasa == 0:
+        oglasi_za_seed = [
+            (
+                "Stolna lampa za radni stol",
+                "Ispravna stolna lampa s toplim svjetlom, odlična za učenje i rad od kuće.",
+                "Dom i namještaj",
+                "Besplatno",
+                "Korišteno",
+                None,
+                "Mostar - Centar",
+                "063 123 456",
+                "Aktivan",
+                autor_id,
+                autor_ime,
+            ),
+            (
+                "Skripte i zbirka zadataka",
+                "Očuvane skripte za faks, mijenjam za drugu literaturu ili poklanjam.",
+                "Knjige i faks",
+                "Razmjena",
+                "Kao novo",
+                None,
+                "Mostar - Bijeli Brijeg",
+                "@korisnik123",
+                "Aktivan",
+                autor_id,
+                autor_ime,
+            ),
+        ]
+        kursor.executemany(
+            """
+            INSERT INTO oglasi (
+                naslov, opis, kategorija, tip, stanje, slika_url,
+                lokacija, kontakt, status, korisnik_id, autor_ime
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            oglasi_za_seed,
+        )
+        konekcija.commit()
+
+    konekcija.close()
+
+
 @app.on_event("startup")
 def pokretanje():
     inicijaliziraj_bazu()
+    napuni_pocetne_podatke()
 
 
 def dohvati_trenutnog_korisnika(authorization: Optional[str]) -> dict:

@@ -150,6 +150,42 @@ function imaValjanuSliku(oglas) {
   return Boolean(oglas && oglas.slika_url && !neispravneSlike.value[oglas.id]);
 }
 
+// Automatska slika po kategoriji (kad nema URL-a ili link ne radi)
+const slikeKategorija = {
+  "Dom i namještaj": { emoji: "🛋️", boje: ["#0f766e", "#134e4a"] },
+  "Elektronika":     { emoji: "💻", boje: ["#1d4ed8", "#1e3a8a"] },
+  "Knjige i faks":   { emoji: "📚", boje: ["#b45309", "#78350f"] },
+  "Odjeća i obuća":  { emoji: "👟", boje: ["#be185d", "#831843"] },
+  "Ostalo":          { emoji: "📦", boje: ["#4b5563", "#1f2937"] },
+};
+
+function defaultSlika(kategorija) {
+  const k = slikeKategorija[kategorija] || slikeKategorija["Ostalo"];
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="${k.boje[0]}"/>
+          <stop offset="1" stop-color="${k.boje[1]}"/>
+        </linearGradient>
+      </defs>
+      <rect width="600" height="400" fill="url(#g)"/>
+      <text x="300" y="190" font-size="130" text-anchor="middle" dominant-baseline="middle">${k.emoji}</text>
+      <text x="300" y="335" font-size="30" fill="white" opacity="0.85"
+            text-anchor="middle" font-family="sans-serif">${kategorija || "Ostalo"}</text>
+    </svg>`;
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+function slikaOglasa(oglas) {
+  if (!oglas) return defaultSlika("Ostalo");
+  const url = (oglas.slika_url || "").trim();
+  if (!url || neispravneSlike.value[oglas.id]) {
+    return defaultSlika(oglas.kategorija);
+  }
+  return url;
+}
+
 function idiNaDashboard() {
   aktivniTab.value = "dashboard";
   samoMojiOglasi.value = false;
@@ -992,19 +1028,11 @@ onUnmounted(() => {
           >
             <div>
               <img
-                v-if="imaValjanuSliku(oglas)"
-                :src="oglas.slika_url"
+                :src="slikaOglasa(oglas)"
                 :alt="oglas.naslov"
                 @error="oznaciGreskuSlike(oglas.id)"
                 class="w-full h-40 object-cover rounded-lg mb-3 bg-slate-800"
               />
-              <div
-                v-else
-                class="w-full h-40 rounded-lg mb-3 bg-slate-800/70 border border-slate-800 flex flex-col items-center justify-center text-slate-500 text-xs gap-1"
-              >
-                <span>Nema slike</span>
-                <span class="text-[11px] text-slate-600">{{ oglas.kategorija }}</span>
-              </div>
 
               <div class="flex items-center justify-between gap-2 mb-2">
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -1114,19 +1142,11 @@ onUnmounted(() => {
         </div>
 
         <img
-          v-if="imaValjanuSliku(odabraniOglas)"
-          :src="odabraniOglas.slika_url"
+          :src="slikaOglasa(odabraniOglas)"
           :alt="odabraniOglas.naslov"
           @error="oznaciGreskuSlike(odabraniOglas.id)"
           class="w-full h-64 sm:h-72 object-cover rounded-xl mb-4 bg-slate-800 border border-slate-800"
         />
-        <div
-          v-else
-          class="w-full h-48 rounded-xl mb-4 bg-slate-800/70 border border-slate-800 flex flex-col items-center justify-center text-slate-400 text-sm gap-1"
-        >
-          <span>Oglas nema priloženu sliku</span>
-          <span class="text-xs text-slate-500">{{ odabraniOglas.kategorija }}</span>
-        </div>
 
         <p class="text-sm sm:text-base text-slate-200 whitespace-pre-line leading-relaxed mb-5">
           {{ odabraniOglas.opis }}
@@ -1357,6 +1377,14 @@ onUnmounted(() => {
               type="url"
               placeholder="https://..."
               class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
+            />
+            <p v-if="!formaOglasa.slika_url" class="text-[11px] text-slate-500 mt-1">
+              Ako ne uneseš URL, oglas automatski dobija sliku kategorije:
+            </p>
+            <img
+              :src="formaOglasa.slika_url || defaultSlika(formaOglasa.kategorija)"
+              alt="Pregled slike"
+              class="w-full h-32 object-cover rounded-lg mt-2 bg-slate-800 border border-slate-700"
             />
           </div>
 
