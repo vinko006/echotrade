@@ -32,3 +32,17 @@ class AzurirajOglas(BaseModel):
     lokacija: str
     kontakt: str
     status: str = Field(default="Aktivan")
+
+
+class NovaOcjena(BaseModel):
+    ocjena: int = Field(..., ge=1, le=5)
+    komentar: str | None = Field(default=None, max_length=300)
+
+
+class NovaPrijava(BaseModel):
+    razlog: str = Field(..., min_length=2, max_length=60)
+    opis: str | None = Field(default=None, max_length=500)
+
+
+class AzurirajPrijavu(BaseModel):
+    status: str

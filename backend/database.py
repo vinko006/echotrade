@@ -63,7 +63,48 @@ def inicijaliziraj_bazu():
     if "slika_url" not in postojeci_stupci:
         kursor.execute("ALTER TABLE oglasi ADD COLUMN slika_url TEXT")
 
-    # 3. Početni računi za testiranje (kreiraju se samo ako već ne postoje)
+    # 3. Tablica ocjena (korisnik ocjenjuje autora oglasa nakon razmjene)
+    kursor.execute("""
+        CREATE TABLE IF NOT EXISTS ocjene (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            oglas_id INTEGER NOT NULL,
+            ocjenjivac_id INTEGER NOT NULL,
+            ocijenjeni_id INTEGER NOT NULL,
+            ocjena INTEGER NOT NULL CHECK (ocjena BETWEEN 1 AND 5),
+            komentar TEXT,
+            datum TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (oglas_id, ocjenjivac_id),
+            FOREIGN KEY (ocjenjivac_id) REFERENCES korisnici(id),
+            FOREIGN KEY (ocijenjeni_id) REFERENCES korisnici(id)
+        )
+    """)
+
+    # 4. Tablica prijava oglasa (spam, neprikladan sadržaj...)
+    kursor.execute("""
+        CREATE TABLE IF NOT EXISTS prijave (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            oglas_id INTEGER NOT NULL,
+            prijavio_id INTEGER NOT NULL,
+            razlog TEXT NOT NULL,
+            opis TEXT,
+            status TEXT NOT NULL DEFAULT 'Otvorena',
+            datum TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (oglas_id, prijavio_id),
+            FOREIGN KEY (prijavio_id) REFERENCES korisnici(id)
+        )
+    """)
+
+    # 5. Sesije prijavljenih korisnika (u bazi, da prežive restart servera)
+    kursor.execute("""
+        CREATE TABLE IF NOT EXISTS sesije (
+            token TEXT PRIMARY KEY,
+            korisnik_id INTEGER NOT NULL,
+            datum_kreiranja TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (korisnik_id) REFERENCES korisnici(id)
+        )
+    """)
+
+    # 6. Početni računi za testiranje (kreiraju se samo ako već ne postoje)
     pocetni_korisnici = [
         ("admin", sifriraj_lozinku("admin123"), "admin"),
         ("Korisnik123", sifriraj_lozinku("lozinka123"), "korisnik"),
