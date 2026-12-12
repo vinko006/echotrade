@@ -10,3 +10,6 @@ venv/
 # Rezervne kopije
 *.backup
 *.backup2
+
+# Slike koje korisnici uploaduju
+backend/uploads/

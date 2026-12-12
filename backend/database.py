@@ -1,5 +1,7 @@
 import sqlite3
 import hashlib
+import hmac
+import secrets
 
 IME_BAZE = "echotrade.db"
 
@@ -9,8 +11,40 @@ def dohvati_konekciju():
     konekcija.row_factory = sqlite3.Row
     return konekcija
 
+# Lozinke se šifriraju s PBKDF2-SHA256: svaka lozinka dobija svoju nasumičnu "so"
+# i hash se računa 600.000 puta, pa je napadaču jako sporo pogađati lozinke.
+PBKDF2_ITERACIJE = 600_000
+PBKDF2_OZNAKA = "pbkdf2_sha256"
+
+
 def sifriraj_lozinku(lozinka: str) -> str:
-    return hashlib.sha256(lozinka.encode("utf-8")).hexdigest() 
+    sol = secrets.token_hex(16)
+    hash_lozinke = hashlib.pbkdf2_hmac(
+        "sha256", lozinka.encode("utf-8"), bytes.fromhex(sol), PBKDF2_ITERACIJE
+    ).hex()
+    return f"{PBKDF2_OZNAKA}${PBKDF2_ITERACIJE}${sol}${hash_lozinke}"
+
+
+def je_stari_hash(spremljeni_hash: str) -> bool:
+    """Stari računi imaju običan SHA-256 bez soli."""
+    return not spremljeni_hash.startswith(PBKDF2_OZNAKA + "$")
+
+
+def provjeri_lozinku(lozinka: str, spremljeni_hash: str) -> bool:
+    if not spremljeni_hash:
+        return False
+    if je_stari_hash(spremljeni_hash):
+        stari = hashlib.sha256(lozinka.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(stari, spremljeni_hash)
+
+    try:
+        _, iteracije, sol, ocekivani = spremljeni_hash.split("$")
+        izracunati = hashlib.pbkdf2_hmac(
+            "sha256", lozinka.encode("utf-8"), bytes.fromhex(sol), int(iteracije)
+        ).hex()
+    except ValueError:
+        return False
+    return hmac.compare_digest(izracunati, ocekivani)
 
 
 def inicijaliziraj_bazu():
@@ -49,6 +83,13 @@ def inicijaliziraj_bazu():
     """)
 
     # Sigurna migracija ako tablica oglasi već postoji bez novih stupaca
+    # Kolona za blokiranje korisnika (admin može blokirati spammere)
+    stupci_korisnika = [
+        red["name"] for red in kursor.execute("PRAGMA table_info(korisnici)").fetchall()
+    ]
+    if "blokiran" not in stupci_korisnika:
+        kursor.execute("ALTER TABLE korisnici ADD COLUMN blokiran INTEGER NOT NULL DEFAULT 0")
+
     postojeci_stupci = [
         red["name"] for red in kursor.execute("PRAGMA table_info(oglasi)").fetchall()
     ]
@@ -104,18 +145,49 @@ def inicijaliziraj_bazu():
         )
     """)
 
-    # 6. Početni računi za testiranje (kreiraju se samo ako već ne postoje)
+    # 6. Privatne poruke između korisnika (razgovor = oglas + dva korisnika)
+    kursor.execute("""
+        CREATE TABLE IF NOT EXISTS poruke (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            oglas_id INTEGER NOT NULL,
+            posiljalac_id INTEGER NOT NULL,
+            primalac_id INTEGER NOT NULL,
+            tekst TEXT NOT NULL,
+            procitano INTEGER NOT NULL DEFAULT 0,
+            datum TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (posiljalac_id) REFERENCES korisnici(id),
+            FOREIGN KEY (primalac_id) REFERENCES korisnici(id)
+        )
+    """)
+    kursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_poruke_primalac ON poruke (primalac_id, procitano)"
+    )
+
+    # 7. Favoriti (sačuvani oglasi korisnika)
+    kursor.execute("""
+        CREATE TABLE IF NOT EXISTS favoriti (
+            korisnik_id INTEGER NOT NULL,
+            oglas_id INTEGER NOT NULL,
+            datum TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (korisnik_id, oglas_id),
+            FOREIGN KEY (korisnik_id) REFERENCES korisnici(id)
+        )
+    """)
+
+    # 8. Početni računi za testiranje (kreiraju se samo ako već ne postoje)
     pocetni_korisnici = [
-        ("admin", sifriraj_lozinku("admin123"), "admin"),
-        ("Korisnik123", sifriraj_lozinku("lozinka123"), "korisnik"),
+        ("admin", "admin123", "admin"),
+        ("Korisnik123", "lozinka123", "korisnik"),
     ]
-    for ime, lozinka_hash, uloga in pocetni_korisnici:
+    for ime, lozinka, uloga in pocetni_korisnici:
+        postoji = kursor.execute(
+            "SELECT 1 FROM korisnici WHERE korisnicko_ime = ?", (ime,)
+        ).fetchone()
+        if postoji:
+            continue
         kursor.execute(
-            """
-            INSERT OR IGNORE INTO korisnici (korisnicko_ime, lozinka_hash, uloga)
-            VALUES (?, ?, ?)
-            """,
-            (ime, lozinka_hash, uloga),
+            "INSERT INTO korisnici (korisnicko_ime, lozinka_hash, uloga) VALUES (?, ?, ?)",
+            (ime, sifriraj_lozinku(lozinka), uloga),
         )
 
     konekcija.commit()

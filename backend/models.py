@@ -46,3 +46,18 @@ class NovaPrijava(BaseModel):
 
 class AzurirajPrijavu(BaseModel):
     status: str
+
+
+class NovaPoruka(BaseModel):
+    oglas_id: int
+    primalac_id: int
+    tekst: str = Field(..., min_length=1, max_length=1000)
+
+
+class UploadSlike(BaseModel):
+    # Slika kao base64 tekst ("data:image/jpeg;base64,...")
+    slika: str = Field(..., min_length=20, max_length=8_000_000)
+
+
+class BlokadaKorisnika(BaseModel):
+    blokiran: bool

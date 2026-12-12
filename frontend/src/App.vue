@@ -32,30 +32,19 @@ const odabraniStatus = ref("Svi");
 const samoMojiOglasi = ref(false);
 const odabraniKvart = ref("Svi");
 
-// Razgovori nastaju isključivo klikom na "Poruka" na nekom oglasu i čuvaju se u localStorage
-const razgovori = ref(
-  JSON.parse(localStorage.getItem(STORAGE_RAZGOVORI) || "[]")
-);
-const odabraniRazgovorId = ref(
-  localStorage.getItem(STORAGE_AKTIVNI_RAZGOVOR) || null
-);
+// Razgovori se čuvaju na backendu (tablica "poruke"), pa ih vide oba korisnika.
+// Razgovor = jedan oglas + jedan sugovornik.
+const razgovori = ref([]);
+const odabraniRazgovorKljuc = ref(null);
+const aktivnePoruke = ref([]);
 const novaPorukaTekst = ref("");
+const slanjePoruke = ref(false);
+const porukeKontejnerRef = ref(null);
+let tajmerPoruka = null;
 
-watch(
-  razgovori,
-  (noveVrijednosti) => {
-    localStorage.setItem(STORAGE_RAZGOVORI, JSON.stringify(noveVrijednosti));
-  },
-  { deep: true }
-);
-
-watch(odabraniRazgovorId, (noviId) => {
-  if (noviId) {
-    localStorage.setItem(STORAGE_AKTIVNI_RAZGOVOR, noviId);
-  } else {
-    localStorage.removeItem(STORAGE_AKTIVNI_RAZGOVOR);
-  }
-});
+// Stari razgovori iz localStorage više se ne koriste
+localStorage.removeItem(STORAGE_RAZGOVORI);
+localStorage.removeItem(STORAGE_AKTIVNI_RAZGOVOR);
 
 // Modal detaljnog pregleda oglasa
 const odabraniOglas = ref(null);
@@ -211,32 +200,54 @@ function idiNaMojeObjave() {
   samoMojiOglasi.value = true;
 }
 
+function kljucRazgovora(oglasId, sugovornikId) {
+  return `${oglasId}-${sugovornikId}`;
+}
+
 function idiNaPoruke() {
-  aktivniTab.value = "poruke";
   odabraniOglas.value = null;
+  if (!trenutniKorisnik.value) {
+    otvoriAuth("prijava");
+    prikaziObavijest("Prijavi se da vidiš svoje poruke.", "greska");
+    return;
+  }
+  aktivniTab.value = "poruke";
+  dohvatiRazgovore();
 }
 
 function zapocniPorukuZaOglas(oglas) {
   if (!oglas) return;
-
-  const sugovornik = oglas.autor_ime || "Korisnik";
-  const kljucRazgovora = `${sugovornik.toLowerCase()}::${oglas.id}`;
-
-  let razgovor = razgovori.value.find((r) => r.id === kljucRazgovora);
-  if (!razgovor) {
-    razgovor = {
-      id: kljucRazgovora,
-      oglasId: oglas.id,
-      korisnik: sugovornik,
-      oglasNaslov: oglas.naslov,
-      lokacija: oglas.lokacija,
-      vrijeme: "Novi chat",
-      poruke: [],
-    };
-    razgovori.value.unshift(razgovor);
+  if (!trenutniKorisnik.value) {
+    otvoriAuth("prijava");
+    prikaziObavijest("Prijavi se da bi poslao poruku.", "greska");
+    return;
+  }
+  if (jeMojOglas(oglas)) {
+    prikaziObavijest("To je tvoj oglas. Poruke od zainteresovanih stižu ti u Poruke.", "greska");
+    return;
+  }
+  if (!oglas.korisnik_id) {
+    prikaziObavijest("Ovaj oglas nema vlasnika kojem se može pisati.", "greska");
+    return;
   }
 
-  odabraniRazgovorId.value = razgovor.id;
+  const kljuc = kljucRazgovora(oglas.id, oglas.korisnik_id);
+  if (!razgovori.value.some((r) => r.kljuc === kljuc)) {
+    // Novi razgovor postoji samo lokalno dok se ne pošalje prva poruka
+    razgovori.value.unshift({
+      kljuc,
+      oglas_id: oglas.id,
+      sugovornik_id: oglas.korisnik_id,
+      sugovornik_ime: oglas.autor_ime || "Korisnik",
+      oglas_naslov: oglas.naslov,
+      lokacija: oglas.lokacija,
+      zadnja_poruka: null,
+      zadnje_vrijeme: null,
+      neprocitane: 0,
+    });
+  }
+
+  odabraniRazgovorKljuc.value = kljuc;
   odabraniOglas.value = null;
   aktivniTab.value = "poruke";
   novaPorukaTekst.value = "";
@@ -258,34 +269,150 @@ async function kopirajKontakt(kontakt) {
 
 const aktivniRazgovor = computed(
   () =>
-    razgovori.value.find((r) => r.id === odabraniRazgovorId.value) ||
+    razgovori.value.find((r) => r.kljuc === odabraniRazgovorKljuc.value) ||
     razgovori.value[0] ||
     null
 );
 
+const neprocitanoUkupno = computed(() =>
+  razgovori.value.reduce((zbir, r) => zbir + (r.neprocitane || 0), 0)
+);
+
+async function dohvatiRazgovore() {
+  if (!trenutniKorisnik.value) return;
+  try {
+    const odgovor = await fetch(`${API_BASE}/razgovori`, { headers: authZaglavlja() });
+    if (odgovor.status === 401) return obradiIstekluSesiju();
+    if (!odgovor.ok) return;
+    const saServera = (await odgovor.json()).map((r) => ({
+      ...r,
+      kljuc: kljucRazgovora(r.oglas_id, r.sugovornik_id),
+    }));
+    // Zadrži novi (još prazan) razgovor koji je korisnik upravo otvorio
+    const lokalniNovi = razgovori.value.filter(
+      (r) => !r.zadnja_poruka && !saServera.some((s) => s.kljuc === r.kljuc)
+    );
+    // Otvoreni razgovor je već pročitan
+    saServera.forEach((r) => {
+      if (aktivniTab.value === "poruke" && r.kljuc === aktivniRazgovor.value?.kljuc) {
+        r.neprocitane = 0;
+      }
+    });
+    razgovori.value = [...lokalniNovi, ...saServera];
+  } catch {
+    // Backend trenutno nije dostupan, pokušaće ponovo
+  }
+}
+
+async function dohvatiPorukeRazgovora({ skrolaj = false } = {}) {
+  const razgovor = aktivniRazgovor.value;
+  if (!razgovor || !trenutniKorisnik.value) {
+    aktivnePoruke.value = [];
+    return;
+  }
+  try {
+    const odgovor = await fetch(
+      `${API_BASE}/razgovori/${razgovor.oglas_id}/${razgovor.sugovornik_id}`,
+      { headers: authZaglavlja() }
+    );
+    if (odgovor.status === 401) return obradiIstekluSesiju();
+    if (!odgovor.ok) return;
+    const poruke = await odgovor.json();
+    if (aktivniRazgovor.value?.kljuc !== razgovor.kljuc) return;
+    const imaNovih = poruke.length !== aktivnePoruke.value.length;
+    aktivnePoruke.value = poruke;
+    razgovor.neprocitane = 0;
+    if (skrolaj || imaNovih) skrolajNaDnoPoruka();
+  } catch {
+    // Pokušaće ponovo kod sljedećeg osvježavanja
+  }
+}
+
+async function skrolajNaDnoPoruka() {
+  await nextTick();
+  const el = porukeKontejnerRef.value;
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
 function odaberiRazgovor(razgovor) {
-  odabraniRazgovorId.value = razgovor.id;
+  odabraniRazgovorKljuc.value = razgovor.kljuc;
 }
 
-function posaljiPoruku() {
+watch(
+  () => aktivniRazgovor.value?.kljuc,
+  () => {
+    aktivnePoruke.value = [];
+    if (aktivniTab.value === "poruke") dohvatiPorukeRazgovora({ skrolaj: true });
+  }
+);
+
+watch(aktivniTab, (tab) => {
+  if (tab === "poruke") dohvatiPorukeRazgovora({ skrolaj: true });
+});
+
+async function posaljiPoruku() {
   const tekst = novaPorukaTekst.value.trim();
-  if (!tekst || !aktivniRazgovor.value) return;
+  const razgovor = aktivniRazgovor.value;
+  if (!tekst || !razgovor || slanjePoruke.value) return;
 
-  const posiljateljIme = trenutniKorisnik.value?.korisnicko_ime || "Ti";
-  const sadaVrijeme = "Upravo sada";
+  slanjePoruke.value = true;
+  try {
+    const odgovor = await fetch(`${API_BASE}/poruke`, {
+      method: "POST",
+      headers: authZaglavlja(),
+      body: JSON.stringify({
+        oglas_id: razgovor.oglas_id,
+        primalac_id: razgovor.sugovornik_id,
+        tekst,
+      }),
+    });
+    const podaci = await odgovor.json().catch(() => ({}));
+    if (!odgovor.ok) {
+      if (odgovor.status === 401) obradiIstekluSesiju();
+      throw new Error(podaci.detail || "Poruka nije poslana.");
+    }
 
-  aktivniRazgovor.value.poruke.push({
-    id: Date.now(),
-    autor: posiljateljIme,
-    jeMoje: true,
-    tekst,
-    vrijeme: sadaVrijeme,
-  });
-
-  aktivniRazgovor.value.vrijeme = sadaVrijeme;
-  novaPorukaTekst.value = "";
-  prikaziObavijest("Poruka poslana i spremljena.", "uspjeh");
+    aktivnePoruke.value.push(podaci);
+    razgovor.zadnja_poruka = podaci.tekst;
+    razgovor.zadnje_vrijeme = podaci.datum;
+    razgovor.zadnji_posiljalac_id = podaci.posiljalac_id;
+    novaPorukaTekst.value = "";
+    skrolajNaDnoPoruka();
+  } catch (err) {
+    prikaziObavijest(err.message, "greska");
+  } finally {
+    slanjePoruke.value = false;
+  }
 }
+
+// Kad se korisnik prijavi/odjavi, učitaj njegove razgovore ili ih očisti
+watch(
+  trenutniKorisnik,
+  (korisnik) => {
+    razgovori.value = [];
+    aktivnePoruke.value = [];
+    odabraniRazgovorKljuc.value = null;
+    if (korisnik) {
+      dohvatiRazgovore();
+    } else if (aktivniTab.value === "poruke") {
+      aktivniTab.value = "dashboard";
+    }
+  },
+  { immediate: true }
+);
+
+// Nove poruke se provjeravaju svakih 5 sekundi
+onMounted(() => {
+  tajmerPoruka = setInterval(() => {
+    if (!trenutniKorisnik.value) return;
+    dohvatiRazgovore();
+    if (aktivniTab.value === "poruke") dohvatiPorukeRazgovora();
+  }, 5000);
+});
+
+onUnmounted(() => {
+  if (tajmerPoruka) clearInterval(tajmerPoruka);
+});
 
 // Brze statistike za Dashboard / Hero sekciju
 const aktivniOglasiBroj = computed(
@@ -350,6 +477,10 @@ const filtriraniOglasi = computed(() => {
     }
 
     if (odabraniKvart.value !== "Svi" && kvartOglasa(oglas) !== odabraniKvart.value) {
+      return false;
+    }
+
+    if (aktivniTab.value === "favoriti" && !jeFavorit(oglas.id)) {
       return false;
     }
 
@@ -436,6 +567,7 @@ function zatvoriModale() {
   otvorenModal.value = false;
   otvorenAuthModal.value = false;
   otvorenaPrijavaModal.value = false;
+  profilKorisnika.value = null;
   odabraniOglas.value = null;
   resetirajFormu();
 }
@@ -502,7 +634,7 @@ async function dohvatiOglase() {
   ucitavanje.value = true;
   greska.value = "";
   try {
-    const odgovor = await fetch(API_OGLASI);
+    const odgovor = await fetch(API_OGLASI, { headers: authZaglavlja() });
     if (!odgovor.ok) {
       throw new Error("Greška pri dohvaćanju oglasa.");
     }
@@ -813,7 +945,7 @@ function otvoriOglasIzPrijave(prijava) {
 function idiNaPrijave() {
   aktivniTab.value = "prijave";
   samoMojiOglasi.value = false;
-  dohvatiPrijave();
+  osvjeziAdmin();
 }
 
 watch(
@@ -828,6 +960,259 @@ watch(
   },
   { immediate: true }
 );
+
+// ================= HERO TEKST PO TABU =================
+const heroPodaci = computed(() => {
+  if (aktivniTab.value === "moje_objave") {
+    return {
+      oznaka: "Moje objave",
+      naslov: "Tvoji objavljeni oglasi",
+      opis: "Uredi status, promijeni podatke ili ukloni oglase koje si objavio.",
+    };
+  }
+  if (aktivniTab.value === "favoriti") {
+    return {
+      oznaka: "Favoriti ❤️",
+      naslov: "Oglasi koje si sačuvao",
+      opis: "Ovdje su svi oglasi kojima si dao srce. Klikni 🤍 na oglasu da ga dodaš ili ukloniš.",
+    };
+  }
+  return {
+    oznaka: "Dashboard • Mostar",
+    naslov: "Pokloni višak ili zamijeni ono što ti treba",
+    opis: "Pronađi knjige za faks, opremu, namještaj ili sitnice u svom kvartu — brzo, jednostavno i bez posrednika.",
+  };
+});
+
+// ================= UPLOAD SLIKE =================
+const uploadSlike = ref(false);
+const slikaInputRef = ref(null);
+
+// Smanji sliku u browseru (max 1280 px, JPEG) da upload bude brz i mali
+function smanjiSliku(fajl, maxDimenzija = 1280, kvalitet = 0.85) {
+  return new Promise((resolve, reject) => {
+    const adresa = URL.createObjectURL(fajl);
+    const slika = new Image();
+    slika.onload = () => {
+      const omjer = Math.min(1, maxDimenzija / Math.max(slika.width, slika.height));
+      const platno = document.createElement("canvas");
+      platno.width = Math.round(slika.width * omjer);
+      platno.height = Math.round(slika.height * omjer);
+      const ctx = platno.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, platno.width, platno.height);
+      ctx.drawImage(slika, 0, 0, platno.width, platno.height);
+      URL.revokeObjectURL(adresa);
+      resolve(platno.toDataURL("image/jpeg", kvalitet));
+    };
+    slika.onerror = () => {
+      URL.revokeObjectURL(adresa);
+      reject(new Error("Ovu sliku browser ne može otvoriti. Probaj JPG ili PNG."));
+    };
+    slika.src = adresa;
+  });
+}
+
+async function odaberiSliku(dogadjaj) {
+  const fajl = dogadjaj.target.files?.[0];
+  dogadjaj.target.value = "";
+  if (!fajl) return;
+  if (!fajl.type.startsWith("image/")) {
+    prikaziObavijest("Odaberi sliku (JPG, PNG, WEBP).", "greska");
+    return;
+  }
+  if (fajl.size > 20 * 1024 * 1024) {
+    prikaziObavijest("Slika je prevelika (najviše 20 MB).", "greska");
+    return;
+  }
+
+  uploadSlike.value = true;
+  try {
+    const podaciSlike = await smanjiSliku(fajl);
+    const odgovor = await fetch(`${API_BASE}/slike`, {
+      method: "POST",
+      headers: authZaglavlja(),
+      body: JSON.stringify({ slika: podaciSlike }),
+    });
+    const podaci = await odgovor.json().catch(() => ({}));
+    if (!odgovor.ok) {
+      if (odgovor.status === 401) obradiIstekluSesiju();
+      throw new Error(podaci.detail || "Slika nije učitana.");
+    }
+    formaOglasa.value.slika_url = podaci.url;
+    prikaziObavijest("Slika je učitana!", "uspjeh");
+  } catch (err) {
+    prikaziObavijest(err.message, "greska");
+  } finally {
+    uploadSlike.value = false;
+  }
+}
+
+// ================= FAVORITI =================
+const favoriti = ref([]);
+
+function jeFavorit(oglasId) {
+  return favoriti.value.includes(oglasId);
+}
+
+const favoritiBroj = computed(
+  () => favoriti.value.filter((id) => oglasi.value.some((o) => o.id === id)).length
+);
+
+async function dohvatiFavorite() {
+  if (!trenutniKorisnik.value) {
+    favoriti.value = [];
+    return;
+  }
+  try {
+    const odgovor = await fetch(`${API_BASE}/favoriti`, { headers: authZaglavlja() });
+    if (odgovor.status === 401) return obradiIstekluSesiju();
+    if (odgovor.ok) favoriti.value = await odgovor.json();
+  } catch {
+    // Favoriti nisu ključni
+  }
+}
+
+async function prebaciFavorit(oglas) {
+  if (!oglas) return;
+  if (!trenutniKorisnik.value) {
+    otvoriAuth("prijava");
+    prikaziObavijest("Prijavi se da bi sačuvao oglas.", "greska");
+    return;
+  }
+  const bioFavorit = jeFavorit(oglas.id);
+  const prije = [...favoriti.value];
+  favoriti.value = bioFavorit
+    ? favoriti.value.filter((id) => id !== oglas.id)
+    : [oglas.id, ...favoriti.value];
+
+  try {
+    const odgovor = await fetch(`${API_BASE}/favoriti/${oglas.id}`, {
+      method: bioFavorit ? "DELETE" : "POST",
+      headers: authZaglavlja(),
+    });
+    if (!odgovor.ok) {
+      if (odgovor.status === 401) obradiIstekluSesiju();
+      throw new Error();
+    }
+    prikaziObavijest(bioFavorit ? "Uklonjeno iz favorita." : "Sačuvano u favorite ❤️", "uspjeh");
+  } catch {
+    favoriti.value = prije;
+    prikaziObavijest("Favorit nije sačuvan.", "greska");
+  }
+}
+
+function idiNaFavorite() {
+  if (!trenutniKorisnik.value) {
+    otvoriAuth("prijava");
+    prikaziObavijest("Prijavi se da vidiš sačuvane oglase.", "greska");
+    return;
+  }
+  aktivniTab.value = "favoriti";
+  samoMojiOglasi.value = false;
+}
+
+watch(trenutniKorisnik, () => dohvatiFavorite(), { immediate: true });
+
+// Nakon prijave/odjave ponovo učitaj oglase (kontakt vide samo prijavljeni)
+watch(trenutniKorisnik, (novi, stari) => {
+  if (novi?.id !== stari?.id) dohvatiOglase();
+  if (!novi && aktivniTab.value === "favoriti") aktivniTab.value = "dashboard";
+});
+
+// ================= PROFIL KORISNIKA =================
+const profilKorisnika = ref(null);
+const ocjeneProfila = ref([]);
+
+async function otvoriProfil(korisnikId) {
+  if (!korisnikId) {
+    prikaziObavijest("Profil ovog korisnika nije dostupan.", "greska");
+    return;
+  }
+  profilKorisnika.value = { id: korisnikId, ucitava: true };
+  ocjeneProfila.value = [];
+  try {
+    const [odgovorProfil, odgovorOcjene] = await Promise.all([
+      fetch(`${API_BASE}/korisnici/${korisnikId}/profil`),
+      fetch(`${API_BASE}/korisnici/${korisnikId}/ocjene`),
+    ]);
+    if (!odgovorProfil.ok) throw new Error("Profil nije pronađen.");
+    profilKorisnika.value = await odgovorProfil.json();
+    ocjeneProfila.value = odgovorOcjene.ok ? (await odgovorOcjene.json()).lista : [];
+  } catch (err) {
+    profilKorisnika.value = null;
+    prikaziObavijest(err.message, "greska");
+  }
+}
+
+const oglasiProfila = computed(() =>
+  profilKorisnika.value
+    ? oglasi.value.filter((o) => o.korisnik_id === profilKorisnika.value.id)
+    : []
+);
+
+function otvoriOglasIzProfila(oglas) {
+  profilKorisnika.value = null;
+  odabraniOglas.value = oglas;
+}
+
+// ================= ADMIN PANEL =================
+const adminPodtab = ref("prijave"); // "prijave" | "korisnici"
+const adminStatistika = ref(null);
+const adminKorisnici = ref([]);
+
+async function dohvatiAdminStatistiku() {
+  if (!jeAdmin.value) return;
+  try {
+    const odgovor = await fetch(`${API_BASE}/admin/statistika`, { headers: authZaglavlja() });
+    if (odgovor.ok) adminStatistika.value = await odgovor.json();
+  } catch {
+    // Prikazuje se samo kad radi
+  }
+}
+
+async function dohvatiAdminKorisnike() {
+  if (!jeAdmin.value) return;
+  try {
+    const odgovor = await fetch(`${API_BASE}/admin/korisnici`, { headers: authZaglavlja() });
+    if (odgovor.ok) adminKorisnici.value = await odgovor.json();
+  } catch {
+    // Prikazuje se samo kad radi
+  }
+}
+
+async function osvjeziAdmin() {
+  await Promise.all([dohvatiPrijave(), dohvatiAdminStatistiku(), dohvatiAdminKorisnike()]);
+}
+
+async function postaviBlokadu(korisnikId, ime, blokiran) {
+  if (
+    blokiran &&
+    !confirm(`Blokirati korisnika ${ime}? Biće odjavljen, a njegovi oglasi sakriveni.`)
+  ) {
+    return;
+  }
+  try {
+    const odgovor = await fetch(`${API_BASE}/admin/korisnici/${korisnikId}/blokada`, {
+      method: "PUT",
+      headers: authZaglavlja(),
+      body: JSON.stringify({ blokiran }),
+    });
+    const podaci = await odgovor.json().catch(() => ({}));
+    if (!odgovor.ok) {
+      if (odgovor.status === 401) obradiIstekluSesiju();
+      throw new Error(podaci.detail || "Promjena nije uspjela.");
+    }
+    prikaziObavijest(
+      blokiran ? `Korisnik ${ime} je blokiran.` : `Korisnik ${ime} je odblokiran.`,
+      "uspjeh"
+    );
+    await osvjeziAdmin();
+    dohvatiOglase();
+  } catch (err) {
+    prikaziObavijest(err.message, "greska");
+  }
+}
 
 const naslovModalaAuth = computed(() =>
   authNacin.value === "prijava" ? "Prijava u EchoTrade" : "Registracija korisnika"
@@ -911,6 +1296,25 @@ onUnmounted(() => {
 
           <button
             type="button"
+            @click="idiNaFavorite"
+            class="px-3 py-2 text-xs sm:text-sm font-medium border-b-2 transition whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
+            :class="
+              aktivniTab === 'favoriti'
+                ? 'border-emerald-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            "
+          >
+            <span>Favoriti</span>
+            <span
+              v-if="trenutniKorisnik && favoritiBroj > 0"
+              class="px-1.5 py-0.2 rounded-full text-[11px] bg-rose-500/20 text-rose-300"
+            >
+              {{ favoritiBroj }}
+            </span>
+          </button>
+
+          <button
+            type="button"
             @click="idiNaPoruke()"
             class="px-3 py-2 text-xs sm:text-sm font-medium border-b-2 transition whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
             :class="
@@ -921,10 +1325,10 @@ onUnmounted(() => {
           >
             <span>Poruke</span>
             <span
-              v-if="razgovori.length > 0"
+              v-if="neprocitanoUkupno > 0"
               class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500 text-slate-950"
             >
-              {{ razgovori.length }}
+              {{ neprocitanoUkupno }}
             </span>
           </button>
           <button
@@ -938,7 +1342,7 @@ onUnmounted(() => {
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             "
           >
-            <span>🚩 Prijave</span>
+            <span>🛡️ Admin</span>
             <span
               v-if="otvorenePrijaveBroj > 0"
               class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-red-500 text-white"
@@ -957,15 +1361,26 @@ onUnmounted(() => {
             class="relative w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 flex items-center justify-center text-slate-300 text-sm transition cursor-pointer"
           >
             <span>🔔</span>
+            <span
+              v-if="neprocitanoUkupno > 0"
+              class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center"
+            >
+              {{ neprocitanoUkupno > 9 ? "9+" : neprocitanoUkupno }}
+            </span>
           </button>
 
           <template v-if="trenutniKorisnik">
-            <div class="hidden md:flex items-center gap-2 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-full text-xs">
+            <button
+              type="button"
+              @click="otvoriProfil(trenutniKorisnik.id)"
+              title="Moj profil"
+              class="hidden md:flex items-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 px-3 py-1.5 rounded-full text-xs cursor-pointer transition"
+            >
               <span class="w-5 h-5 rounded-full bg-slate-700 text-slate-200 flex items-center justify-center text-[11px] font-bold">
                 {{ trenutniKorisnik.korisnicko_ime.charAt(0).toUpperCase() }}
               </span>
               <span class="font-semibold text-white">{{ trenutniKorisnik.korisnicko_ime }}</span>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -1003,7 +1418,7 @@ onUnmounted(() => {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-2xl font-bold text-white">Poruke</h2>
-            <p class="text-sm text-slate-400">Razgovori otvoreni preko gumba Poruka na oglasima</p>
+            <p class="text-sm text-slate-400">Tvoji razgovori s drugim korisnicima o oglasima</p>
           </div>
           <button
             type="button"
@@ -1018,9 +1433,9 @@ onUnmounted(() => {
           v-if="razgovori.length === 0"
           class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3"
         >
-          <p class="text-base font-semibold text-white">Još nema započetih poruka</p>
+          <p class="text-base font-semibold text-white">Još nema poruka</p>
           <p class="text-sm text-slate-400 max-w-md mx-auto">
-            Odi na oglase, klikni na željeni oglas i pritisni gumb <strong>Poruka</strong> da započneš razgovor.
+            Otvori oglas koji te zanima i pritisni <strong>Poruka</strong>. Kad neko piše tebi, razgovor će se pojaviti ovdje.
           </p>
           <button
             type="button"
@@ -1032,27 +1447,44 @@ onUnmounted(() => {
         </div>
 
         <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <!-- Popis otvorenih razgovora -->
-          <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+          <!-- Popis razgovora -->
+          <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2 max-h-[32rem] overflow-y-auto">
             <button
               v-for="r in razgovori"
-              :key="r.id"
+              :key="r.kljuc"
               type="button"
               @click="odaberiRazgovor(r)"
               class="w-full text-left p-3 rounded-lg border transition cursor-pointer"
               :class="
-                aktivniRazgovor?.id === r.id
+                aktivniRazgovor?.kljuc === r.kljuc
                   ? 'bg-slate-800 border-emerald-500/40'
                   : 'bg-slate-950/50 border-slate-800/80 hover:bg-slate-800/50'
               "
             >
               <div class="flex items-center justify-between gap-2 mb-1">
-                <span class="text-sm font-semibold text-white">{{ r.korisnik }}</span>
-                <span class="text-[11px] text-slate-400">{{ r.vrijeme }}</span>
+                <span class="text-sm font-semibold text-white">{{ r.sugovornik_ime || "Korisnik" }}</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] text-slate-400">
+                    {{ r.zadnje_vrijeme ? formatirajDatum(r.zadnje_vrijeme) : "Novi razgovor" }}
+                  </span>
+                  <span
+                    v-if="r.neprocitane > 0"
+                    class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950"
+                  >
+                    {{ r.neprocitane }}
+                  </span>
+                </div>
               </div>
-              <div class="text-xs text-emerald-300/90 mb-1 truncate">Oglas: {{ r.oglasNaslov }}</div>
-              <p class="text-xs text-slate-400 truncate">
-                {{ r.poruke[r.poruke.length - 1]?.tekst || "Nema poslanih poruka — napiši prvu poruku." }}
+              <div class="text-xs text-emerald-300/90 mb-1 truncate">
+                Oglas: {{ r.oglas_naslov || "(oglas je obrisan)" }}
+              </div>
+              <p
+                v-if="r.zadnja_poruka"
+                class="text-xs truncate"
+                :class="r.neprocitane > 0 ? 'text-slate-100 font-semibold' : 'text-slate-400'"
+              >
+                <span v-if="r.zadnji_posiljalac_id === trenutniKorisnik?.id">Ti: </span>
+                {{ r.zadnja_poruka }}
               </p>
             </button>
           </div>
@@ -1062,32 +1494,54 @@ onUnmounted(() => {
             <div v-if="aktivniRazgovor" class="space-y-4">
               <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
                 <div>
-                  <h3 class="text-base font-bold text-white">{{ aktivniRazgovor.korisnik }}</h3>
+                  <h3 class="text-base font-bold text-white">{{ aktivniRazgovor.sugovornik_ime || "Korisnik" }}</h3>
                   <p class="text-xs text-emerald-300">
-                    Oglas: {{ aktivniRazgovor.oglasNaslov }} • {{ aktivniRazgovor.lokacija }}
+                    Oglas: {{ aktivniRazgovor.oglas_naslov || "(oglas je obrisan)" }}
+                    <span v-if="aktivniRazgovor.lokacija"> • {{ aktivniRazgovor.lokacija }}</span>
                   </p>
                 </div>
-                <span class="text-xs text-slate-400">{{ aktivniRazgovor.vrijeme }}</span>
               </div>
 
               <div
-                v-if="aktivniRazgovor.poruke.length === 0"
+                v-if="aktivnePoruke.length === 0"
                 class="rounded-xl bg-slate-950/60 border border-slate-800/80 p-4 text-xs text-slate-400"
               >
                 Nema poruka u ovom razgovoru. Upiši poruku ispod i klikni <strong>Pošalji</strong>.
               </div>
 
-              <div v-else class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+              <div v-else ref="porukeKontejnerRef" class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
                 <div
-                  v-for="m in aktivniRazgovor.poruke"
+                  v-for="m in aktivnePoruke"
                   :key="m.id"
-                  class="rounded-xl border p-3.5 text-sm leading-relaxed bg-emerald-500/10 border-emerald-500/25 ml-6 text-slate-100"
+                  class="flex"
+                  :class="m.posiljalac_id === trenutniKorisnik?.id ? 'justify-end' : 'justify-start'"
                 >
-                  <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 mb-1">
-                    <span class="font-semibold text-emerald-300">{{ m.autor }}</span>
-                    <span>{{ m.vrijeme }}</span>
+                  <div
+                    class="max-w-[80%] rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed"
+                    :class="
+                      m.posiljalac_id === trenutniKorisnik?.id
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-slate-100'
+                        : 'bg-slate-800 border-slate-700 text-slate-100'
+                    "
+                  >
+                    <div class="flex items-center justify-between gap-3 text-[11px] text-slate-400 mb-0.5">
+                      <span
+                        class="font-semibold"
+                        :class="m.posiljalac_id === trenutniKorisnik?.id ? 'text-emerald-300' : 'text-sky-300'"
+                      >
+                        {{ m.posiljalac_id === trenutniKorisnik?.id ? "Ti" : aktivniRazgovor.sugovornik_ime }}
+                      </span>
+                      <span>{{ formatirajDatum(m.datum) }}</span>
+                    </div>
+                    <p class="whitespace-pre-line break-words">{{ m.tekst }}</p>
+                    <div
+                      v-if="m.posiljalac_id === trenutniKorisnik?.id"
+                      class="text-[10px] text-right mt-0.5"
+                      :class="m.procitano ? 'text-emerald-400' : 'text-slate-500'"
+                    >
+                      {{ m.procitano ? "✓✓ Pročitano" : "✓ Poslano" }}
+                    </div>
                   </div>
-                  <p>{{ m.tekst }}</p>
                 </div>
               </div>
             </div>
@@ -1097,14 +1551,16 @@ onUnmounted(() => {
                 v-model="novaPorukaTekst"
                 type="text"
                 required
+                maxlength="1000"
                 placeholder="Napiši poruku..."
                 class="flex-1 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white placeholder-slate-400"
               />
               <button
                 type="submit"
-                class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer"
+                :disabled="slanjePoruke"
+                class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-sm font-semibold transition cursor-pointer"
               >
-                Pošalji
+                {{ slanjePoruke ? "..." : "Pošalji" }}
               </button>
             </form>
           </div>
@@ -1115,17 +1571,80 @@ onUnmounted(() => {
       <section v-else-if="aktivniTab === 'prijave'" class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="text-2xl font-bold text-white">Prijave oglasa</h2>
-            <p class="text-sm text-slate-400">Oglasi koje su korisnici prijavili kao spam ili neprikladne</p>
+            <h2 class="text-2xl font-bold text-white">Admin panel</h2>
+            <p class="text-sm text-slate-400">Statistika, prijavljeni oglasi i upravljanje korisnicima</p>
           </div>
           <button
             type="button"
-            @click="dohvatiPrijave"
+            @click="osvjeziAdmin"
             class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
           >
             Osvježi
           </button>
         </div>
+
+        <!-- Statistika -->
+        <div v-if="adminStatistika" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <div class="text-2xl font-bold text-white">{{ adminStatistika.korisnici }}</div>
+            <div class="text-[11px] text-slate-400">Korisnika</div>
+            <div class="text-[11px] text-emerald-400 mt-0.5">+{{ adminStatistika.novi_korisnici_7_dana }} ove sedmice</div>
+          </div>
+          <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <div class="text-2xl font-bold text-white">{{ adminStatistika.oglasi }}</div>
+            <div class="text-[11px] text-slate-400">Oglasa</div>
+            <div class="text-[11px] text-emerald-400 mt-0.5">{{ adminStatistika.aktivni_oglasi }} aktivnih</div>
+          </div>
+          <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <div class="text-2xl font-bold text-emerald-400">{{ adminStatistika.zavrsene_razmjene }}</div>
+            <div class="text-[11px] text-slate-400">Završenih razmjena</div>
+          </div>
+          <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <div class="text-2xl font-bold text-white">{{ adminStatistika.poruke }}</div>
+            <div class="text-[11px] text-slate-400">Poslanih poruka</div>
+          </div>
+          <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <div class="text-2xl font-bold text-amber-300">
+              {{ adminStatistika.prosjecna_ocjena ? `⭐ ${adminStatistika.prosjecna_ocjena}` : "—" }}
+            </div>
+            <div class="text-[11px] text-slate-400">{{ adminStatistika.ocjene }} ocjena</div>
+          </div>
+          <div
+            class="rounded-xl border p-3"
+            :class="adminStatistika.otvorene_prijave > 0 ? 'bg-red-950/40 border-red-500/40' : 'bg-slate-900 border-slate-800'"
+          >
+            <div class="text-2xl font-bold" :class="adminStatistika.otvorene_prijave > 0 ? 'text-red-300' : 'text-white'">
+              {{ adminStatistika.otvorene_prijave }}
+            </div>
+            <div class="text-[11px] text-slate-400">Otvorenih prijava</div>
+            <div v-if="adminStatistika.blokirani_korisnici" class="text-[11px] text-red-400 mt-0.5">
+              {{ adminStatistika.blokirani_korisnici }} blokiranih
+            </div>
+          </div>
+        </div>
+
+        <!-- Podtabovi -->
+        <div class="flex gap-2 border-b border-slate-800">
+          <button
+            type="button"
+            @click="adminPodtab = 'prijave'"
+            class="px-3 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer"
+            :class="adminPodtab === 'prijave' ? 'border-emerald-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'"
+          >
+            🚩 Prijave
+            <span v-if="otvorenePrijaveBroj" class="ml-1 px-1.5 rounded-full text-[10px] bg-red-500 text-white">{{ otvorenePrijaveBroj }}</span>
+          </button>
+          <button
+            type="button"
+            @click="adminPodtab = 'korisnici'"
+            class="px-3 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer"
+            :class="adminPodtab === 'korisnici' ? 'border-emerald-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'"
+          >
+            👥 Korisnici ({{ adminKorisnici.length }})
+          </button>
+        </div>
+
+        <template v-if="adminPodtab === 'prijave'">
 
         <div
           v-if="prijaveGreska"
@@ -1201,8 +1720,67 @@ onUnmounted(() => {
               >
                 Obriši oglas
               </button>
+              <button
+                v-if="p.oglas_korisnik_id && !p.autor_blokiran"
+                type="button"
+                @click="postaviBlokadu(p.oglas_korisnik_id, p.oglas_autor, true)"
+                class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium cursor-pointer"
+              >
+                ⛔ Blokiraj autora
+              </button>
             </div>
           </article>
+        </div>
+        </template>
+
+        <!-- Upravljanje korisnicima -->
+        <div v-else class="rounded-xl border border-slate-800 bg-slate-900 divide-y divide-slate-800">
+          <div
+            v-for="k in adminKorisnici"
+            :key="k.id"
+            class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            :class="k.blokiran ? 'bg-red-950/20' : ''"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 shrink-0 rounded-full bg-slate-700 text-slate-200 flex items-center justify-center text-sm font-bold">
+                {{ k.korisnicko_ime.charAt(0).toUpperCase() }}
+              </span>
+              <div class="min-w-0">
+                <button
+                  type="button"
+                  @click="otvoriProfil(k.id)"
+                  class="font-semibold text-white hover:text-emerald-300 hover:underline cursor-pointer"
+                >
+                  {{ k.korisnicko_ime }}
+                </button>
+                <span v-if="k.uloga === 'admin'" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">admin</span>
+                <span v-if="k.blokiran" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-300">blokiran</span>
+                <div class="text-[11px] text-slate-400">
+                  Član od {{ formatirajDatum(k.datum_registracije) }} · {{ k.broj_oglasa }} oglasa
+                  <span v-if="k.prosjek"> · ⭐ {{ k.prosjek }}</span>
+                  <span v-if="k.broj_prijava" class="text-red-300"> · {{ k.broj_prijava }} prijava na oglase</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="k.uloga !== 'admin'" class="shrink-0 text-xs">
+              <button
+                v-if="!k.blokiran"
+                type="button"
+                @click="postaviBlokadu(k.id, k.korisnicko_ime, true)"
+                class="px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 font-medium cursor-pointer"
+              >
+                ⛔ Blokiraj
+              </button>
+              <button
+                v-else
+                type="button"
+                @click="postaviBlokadu(k.id, k.korisnicko_ime, false)"
+                class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-medium cursor-pointer"
+              >
+                Odblokiraj
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1213,21 +1791,13 @@ onUnmounted(() => {
           <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
             <div class="max-w-xl">
               <span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full mb-3">
-                {{ aktivniTab === "moje_objave" ? "Moje objave" : "Dashboard • Mostar" }}
+                {{ heroPodaci.oznaka }}
               </span>
               <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white mb-2">
-                {{
-                  aktivniTab === "moje_objave"
-                    ? "Tvoji objavljeni oglasi"
-                    : "Pokloni višak ili zamijeni ono što ti treba"
-                }}
+                {{ heroPodaci.naslov }}
               </h2>
               <p class="text-sm text-slate-300 leading-relaxed">
-                {{
-                  aktivniTab === "moje_objave"
-                    ? "Uredi status, promijeni podatke ili ukloni oglase koje si objavio."
-                    : "Pronađi knjige za faks, opremu, namještaj ili sitnice u svom kvartu — brzo, jednostavno i bez posrednika."
-                }}
+                {{ heroPodaci.opis }}
               </p>
             </div>
 
@@ -1384,7 +1954,11 @@ onUnmounted(() => {
         </div>
 
         <div v-else-if="filtriraniOglasi.length === 0" class="text-slate-400">
-          Nema oglasa koji odgovaraju odabranim filterima.
+          {{
+            aktivniTab === "favoriti"
+              ? "Još nemaš sačuvanih oglasa. Klikni 🤍 na oglasu da ga sačuvaš."
+              : "Nema oglasa koji odgovaraju odabranim filterima."
+          }}
           <button
             @click="ocistiFiltere"
             class="text-emerald-400 hover:underline ml-1 cursor-pointer"
@@ -1401,12 +1975,22 @@ onUnmounted(() => {
             class="group bg-slate-900 hover:bg-slate-900/95 border border-slate-800 hover:border-slate-700 rounded-xl p-4 flex flex-col justify-between gap-3 transition cursor-pointer"
           >
             <div>
-              <img
-                :src="slikaOglasa(oglas)"
-                :alt="oglas.naslov"
-                @error="oznaciGreskuSlike(oglas.id)"
-                class="w-full h-40 object-cover rounded-lg mb-3 bg-slate-800"
-              />
+              <div class="relative mb-3">
+                <img
+                  :src="slikaOglasa(oglas)"
+                  :alt="oglas.naslov"
+                  @error="oznaciGreskuSlike(oglas.id)"
+                  class="w-full h-40 object-cover rounded-lg bg-slate-800"
+                />
+                <button
+                  type="button"
+                  @click.stop="prebaciFavorit(oglas)"
+                  :title="jeFavorit(oglas.id) ? 'Ukloni iz favorita' : 'Sačuvaj u favorite'"
+                  class="absolute top-2 right-2 w-8 h-8 rounded-full bg-slate-950/70 hover:bg-slate-950/90 backdrop-blur flex items-center justify-center text-base transition cursor-pointer"
+                >
+                  {{ jeFavorit(oglas.id) ? "❤️" : "🤍" }}
+                </button>
+              </div>
 
               <div class="flex items-center justify-between gap-2 mb-2">
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -1434,7 +2018,14 @@ onUnmounted(() => {
 
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span class="text-emerald-400/90">
-                  Objavio: <strong class="font-medium">{{ oglas.autor_ime || "Korisnik" }}</strong>
+                  Objavio:
+                  <button
+                    type="button"
+                    @click.stop="otvoriProfil(oglas.korisnik_id)"
+                    class="font-semibold hover:underline cursor-pointer"
+                  >
+                    {{ oglas.autor_ime || "Korisnik" }}
+                  </button>
                   <span v-if="oglas.autor_broj_ocjena > 0" class="text-amber-300 ml-1" title="Prosječna ocjena korisnika">
                     ⭐ {{ oglas.autor_prosjek }} ({{ oglas.autor_broj_ocjena }})
                   </span>
@@ -1532,7 +2123,13 @@ onUnmounted(() => {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 mb-5 text-xs">
           <div>
             <div class="text-slate-400 mb-0.5">Objavio</div>
-            <div class="text-slate-100 font-semibold">{{ odabraniOglas.autor_ime || "Korisnik" }}</div>
+            <button
+              type="button"
+              @click="otvoriProfil(odabraniOglas.korisnik_id)"
+              class="text-slate-100 font-semibold hover:text-emerald-300 hover:underline cursor-pointer"
+            >
+              {{ odabraniOglas.autor_ime || "Korisnik" }} →
+            </button>
           </div>
           <div>
             <div class="text-slate-400 mb-0.5">Stanje predmeta</div>
@@ -1629,16 +2226,33 @@ onUnmounted(() => {
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-800">
           <div class="flex items-center gap-2.5 flex-wrap">
-            <div>
-              <div class="text-[11px] text-slate-400">Kontakt</div>
-              <div class="text-sm font-semibold text-emerald-300">{{ odabraniOglas.kontakt }}</div>
-            </div>
+            <template v-if="odabraniOglas.kontakt">
+              <div>
+                <div class="text-[11px] text-slate-400">Kontakt</div>
+                <div class="text-sm font-semibold text-emerald-300">{{ odabraniOglas.kontakt }}</div>
+              </div>
+              <button
+                type="button"
+                @click="kopirajKontakt(odabraniOglas.kontakt)"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
+              >
+                Kopiraj
+              </button>
+            </template>
+            <button
+              v-else
+              type="button"
+              @click="otvoriAuth('prijava')"
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 transition cursor-pointer"
+            >
+              🔒 Prijavi se da vidiš kontakt
+            </button>
             <button
               type="button"
-              @click="kopirajKontakt(odabraniOglas.kontakt)"
+              @click="prebaciFavorit(odabraniOglas)"
               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
             >
-              Kopiraj
+              {{ jeFavorit(odabraniOglas.id) ? "❤️ Sačuvano" : "🤍 Sačuvaj" }}
             </button>
             <button
               type="button"
@@ -1831,15 +2445,40 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <label class="block text-xs text-slate-400 mb-1">URL slike (opcionalno)</label>
+            <label class="block text-xs text-slate-400 mb-1">Slika (opcionalno)</label>
+            <input
+              ref="slikaInputRef"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="odaberiSliku"
+            />
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <button
+                type="button"
+                :disabled="uploadSlike"
+                @click="slikaInputRef?.click()"
+                class="px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-sm font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {{ uploadSlike ? "Učitavanje..." : "📷 Učitaj sliku s uređaja" }}
+              </button>
+              <button
+                v-if="formaOglasa.slika_url"
+                type="button"
+                @click="formaOglasa.slika_url = ''"
+                class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm cursor-pointer"
+              >
+                Ukloni sliku
+              </button>
+            </div>
             <input
               v-model="formaOglasa.slika_url"
               type="url"
-              placeholder="https://..."
+              placeholder="...ili zalijepi link slike (https://...)"
               class="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-white"
             />
             <p v-if="!formaOglasa.slika_url" class="text-[11px] text-slate-500 mt-1">
-              Ako ne uneseš URL, oglas automatski dobija sliku kategorije:
+              Ako ne dodaš sliku, oglas automatski dobija sliku kategorije:
             </p>
             <img
               :src="formaOglasa.slika_url || defaultSlika(formaOglasa.kategorija)"
@@ -1907,6 +2546,102 @@ onUnmounted(() => {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Modal profila korisnika -->
+    <div
+      v-if="profilKorisnika"
+      @click.self="profilKorisnika = null"
+      class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-[55]"
+    >
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-5">
+        <div v-if="profilKorisnika.ucitava" class="text-sm text-slate-400 py-8 text-center">Učitavanje profila...</div>
+
+        <template v-else>
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center text-2xl font-bold">
+                {{ profilKorisnika.korisnicko_ime.charAt(0).toUpperCase() }}
+              </span>
+              <div>
+                <h3 class="text-xl font-bold text-white">
+                  {{ profilKorisnika.korisnicko_ime }}
+                  <span v-if="profilKorisnika.uloga === 'admin'" class="ml-1 align-middle text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">admin</span>
+                  <span v-if="profilKorisnika.blokiran" class="ml-1 align-middle text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-300">blokiran</span>
+                </h3>
+                <p class="text-xs text-slate-400">Član od {{ formatirajDatum(profilKorisnika.datum_registracije) }}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="profilKorisnika = null"
+              class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm cursor-pointer shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5 text-center">
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
+              <div class="text-xl font-bold text-amber-300">
+                {{ profilKorisnika.broj_ocjena ? `⭐ ${profilKorisnika.prosjek}` : "—" }}
+              </div>
+              <div class="text-[11px] text-slate-400">{{ profilKorisnika.broj_ocjena }} ocjena</div>
+            </div>
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
+              <div class="text-xl font-bold text-white">{{ profilKorisnika.aktivni_oglasi }}</div>
+              <div class="text-[11px] text-slate-400">Aktivnih oglasa</div>
+            </div>
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
+              <div class="text-xl font-bold text-emerald-400">{{ profilKorisnika.zavrseni_oglasi }}</div>
+              <div class="text-[11px] text-slate-400">Završenih razmjena</div>
+            </div>
+          </div>
+
+          <div>
+            <h4 class="text-sm font-semibold text-white mb-2">Oglasi</h4>
+            <div v-if="oglasiProfila.length === 0" class="text-xs text-slate-500">Nema oglasa.</div>
+            <div v-else class="space-y-1.5 max-h-48 overflow-y-auto">
+              <button
+                v-for="o in oglasiProfila"
+                :key="o.id"
+                type="button"
+                @click="otvoriOglasIzProfila(o)"
+                class="w-full flex items-center gap-3 p-2 rounded-lg bg-slate-950/50 hover:bg-slate-800 border border-slate-800 text-left cursor-pointer"
+              >
+                <img :src="slikaOglasa(o)" alt="" class="w-12 h-12 rounded-md object-cover bg-slate-800 shrink-0" />
+                <div class="min-w-0 flex-1">
+                  <div class="text-sm font-medium text-white truncate">{{ o.naslov }}</div>
+                  <div class="text-[11px] text-slate-400">{{ o.kategorija }} · {{ o.tip }}</div>
+                </div>
+                <span
+                  class="text-[10px] px-2 py-0.5 rounded-full shrink-0"
+                  :class="(o.status || 'Aktivan') === 'Aktivan' ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-700/60 text-slate-300'"
+                >
+                  {{ o.status || "Aktivan" }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <h4 class="text-sm font-semibold text-white mb-2">Ocjene i komentari</h4>
+            <div v-if="ocjeneProfila.length === 0" class="text-xs text-slate-500">Još nema ocjena.</div>
+            <div v-else class="space-y-2 max-h-40 overflow-y-auto text-xs">
+              <div v-for="o in ocjeneProfila" :key="o.id" class="rounded-lg bg-slate-950/50 border border-slate-800 p-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span>
+                    <span class="text-amber-300">{{ "★".repeat(o.ocjena) }}</span><span class="text-slate-600">{{ "★".repeat(5 - o.ocjena) }}</span>
+                    <strong class="ml-1 text-slate-200">{{ o.ocjenjivac_ime || "Korisnik" }}</strong>
+                  </span>
+                  <span class="text-[10px] text-slate-500">{{ formatirajDatum(o.datum) }}</span>
+                </div>
+                <p v-if="o.komentar" class="text-slate-400 mt-1">{{ o.komentar }}</p>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
     </div>
 
