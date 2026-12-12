@@ -261,7 +261,7 @@ onUnmounted(() => {
     </div>
 
     <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2 max-h-[32rem] overflow-y-auto">
+      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2 max-h-128 overflow-y-auto">
         <button
           v-for="r in razgovori"
           :key="r.kljuc"
@@ -345,7 +345,7 @@ onUnmounted(() => {
                   </span>
                   <span>{{ formatirajDatum(m.datum) }}</span>
                 </div>
-                <p class="whitespace-pre-line break-words">{{ m.tekst }}</p>
+                <p class="whitespace-pre-line wrap-break-words">{{ m.tekst }}</p>
                 <div
                   v-if="m.posiljalac_id === trenutniKorisnik?.id"
                   class="text-[10px] text-right mt-0.5"

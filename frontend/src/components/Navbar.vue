@@ -151,7 +151,7 @@ defineEmits([
           <span>🔔</span>
           <span
             v-if="neprocitanoUkupno > 0"
-            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center"
+            class="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center"
           >
             {{ neprocitanoUkupno > 9 ? "9+" : neprocitanoUkupno }}
           </span>

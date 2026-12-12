@@ -63,7 +63,7 @@ async function posaljiPrijavu() {
   <div
     v-if="otvoren && oglas"
     @click.self="$emit('zatvori')"
-    class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-[60]"
+    class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-60"
   >
     <form
       @submit.prevent="posaljiPrijavu"

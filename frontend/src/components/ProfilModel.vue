@@ -63,7 +63,7 @@ function otvoriOglasIzProfila(oglas) {
   <div
     v-if="profilKorisnika"
     @click.self="$emit('zatvori')"
-    class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-[55]"
+    class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-55"
   >
     <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-5">
       <div v-if="profilKorisnika.ucitava" class="text-sm text-slate-400 py-8 text-center">
