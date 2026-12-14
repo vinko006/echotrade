@@ -232,6 +232,17 @@ async function kopirajKontakt(kontakt) {
   }
 }
 
+async function kopirajLinkOglasa(oglas) {
+  if (!oglas) return;
+  const link = `${window.location.origin}/?oglas=${oglas.id}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    prikaziObavijest("Link oglasa je kopiran!", "uspjeh");
+  } catch {
+    prikaziObavijest(`Link: ${link}`, "uspjeh");
+  }
+}
+
 // ================= CRUD OGLASA I AUTH =================
 function otvoriModelNovogOglasa() {
   if (!trenutniKorisnik.value) {
@@ -689,6 +700,7 @@ onUnmounted(() => {
       @uredi="otvoriModelUredjivanja"
       @obrisi="obrisiOglas"
       @azuriran-prosjek="azurirajProsjekOcjena"
+      @kopiraj-link="kopirajLinkOglasa"
     />
 
     <OglasFormaModel

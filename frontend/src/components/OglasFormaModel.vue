@@ -156,7 +156,7 @@ async function spremiOglas() {
 <template>
   <div
     v-if="otvoren"
-    @click.self="$emit('zatvori')"
+    @click.self="!spremanje && $emit('zatvori')"
     class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50"
   >
     <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
@@ -234,17 +234,18 @@ async function spremiOglas() {
           <div class="flex flex-wrap items-center gap-2 mb-2">
             <button
               type="button"
-              :disabled="uploadSlike"
+              :disabled="uploadSlike || spremanje"
               @click="slikaInputRef?.click()"
-              class="px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-sm font-medium disabled:opacity-50 cursor-pointer"
+              class="px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {{ uploadSlike ? "Učitavanje..." : "📷 Učitaj sliku s uređaja" }}
             </button>
             <button
               v-if="formaOglasa.slika_url"
               type="button"
+              :disabled="spremanje"
               @click="formaOglasa.slika_url = ''"
-              class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm cursor-pointer"
+              class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               Ukloni sliku
             </button>
@@ -304,15 +305,16 @@ async function spremiOglas() {
         <div class="flex justify-end gap-2 pt-3">
           <button
             type="button"
+            :disabled="spremanje"
             @click="$emit('zatvori')"
-            class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm text-slate-300 cursor-pointer"
+            class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm text-slate-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Odustani
           </button>
           <button
             type="submit"
-            :disabled="spremanje"
-            class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm cursor-pointer disabled:opacity-50"
+            :disabled="spremanje || uploadSlike"
+            class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {{
               spremanje

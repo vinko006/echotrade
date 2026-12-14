@@ -1,6 +1,8 @@
 import { ref } from "vue";
 
-export const API_BASE = "http://127.0.0.1:8000/api";
+const API_HOST =
+  typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+export const API_BASE = `http://${API_HOST}:8000/api`;
 export const API_OGLASI = `${API_BASE}/oglasi`;
 
 export const kategorije = [
@@ -112,5 +114,5 @@ export function slikaOglasa(oglas, neispravneSlike = {}) {
   if (!url || neispravneSlike[oglas.id]) {
     return defaultSlika(oglas.kategorija);
   }
-  return url;
+  return url.replace("127.0.0.1", API_HOST).replace("localhost", API_HOST);
 }

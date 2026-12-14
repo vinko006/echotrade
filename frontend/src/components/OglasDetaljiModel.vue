@@ -25,6 +25,7 @@ const emit = defineEmits([
   "otvori-auth",
   "otvori-prijavu",
   "kopiraj-kontakt",
+  "kopiraj-link",
   "favorit",
   "poruka",
   "uredi",
@@ -275,6 +276,13 @@ async function posaljiOcjenu() {
             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 transition cursor-pointer"
           >
             🔒 Prijavi se da vidiš kontakt
+          </button>
+          <button
+            type="button"
+            @click="$emit('kopiraj-link', oglas)"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
+          >
+            Kopiraj link
           </button>
           <button
             type="button"

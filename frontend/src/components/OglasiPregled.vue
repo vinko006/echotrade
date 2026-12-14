@@ -203,8 +203,9 @@ defineExpose({
 
         <button
           v-if="aktivniFilteri"
+          type="button"
           @click="$emit('ocisti-filtere')"
-          class="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+          class="text-emerald-400 hover:text-emerald-300 font-medium transition cursor-pointer"
         >
           Očisti filtere
         </button>
@@ -220,21 +221,46 @@ defineExpose({
 
     <div v-if="ucitavanje" class="text-slate-400">Učitavanje oglasa...</div>
 
-    <div v-else-if="oglasi.length === 0" class="text-slate-400">
-      Trenutno nema objavljenih oglasa. Klikni na <strong>+ Objavi</strong> i dodaj prvi!
+    <div
+      v-else-if="oglasi.length === 0"
+      class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3"
+    >
+      <p class="text-base font-semibold text-white">Trenutno nema objavljenih oglasa</p>
+      <p class="text-sm text-slate-400">Klikni na dugme ispod i objavi prvi oglas!</p>
+      <button
+        type="button"
+        @click="$emit('novi-oglas')"
+        class="mt-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer"
+      >
+        + Objavi oglas
+      </button>
     </div>
 
-    <div v-else-if="filtriraniOglasi.length === 0" class="text-slate-400">
-      {{
-        aktivniTab === "favoriti"
-          ? "Još nemaš sačuvanih oglasa. Klikni 🤍 na oglasu da ga sačuvaš."
-          : "Nema oglasa koji odgovaraju odabranim filterima."
-      }}
+    <div
+      v-else-if="filtriraniOglasi.length === 0"
+      class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3"
+    >
+      <p class="text-base font-semibold text-white">
+        {{
+          aktivniTab === "favoriti"
+            ? "Još nemaš sačuvanih oglasa"
+            : "Nema oglasa za odabrane filtere"
+        }}
+      </p>
+      <p class="text-sm text-slate-400 max-w-md mx-auto">
+        {{
+          aktivniTab === "favoriti"
+            ? "Klikni 🤍 na oglasu koji ti se sviđa da ga sačuvaš ovdje."
+            : "Pokušaj promijeniti pojam pretrage ili poništiti aktivne filtere."
+        }}
+      </p>
       <button
+        v-if="aktivniFilteri"
+        type="button"
         @click="$emit('ocisti-filtere')"
-        class="text-emerald-400 hover:underline ml-1 cursor-pointer"
+        class="mt-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition cursor-pointer"
       >
-        Prikaži sve oglase
+        Očisti sve filtere
       </button>
     </div>
 
