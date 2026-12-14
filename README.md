@@ -16,11 +16,13 @@ Potrebno je: **Python 3.10+** i **Node.js 18+**.
 
 ### 1. Backend (port 8000)
 
+```
 cd backend
 python -m venv .venv
 .venv\Scripts\activate          # Windows (na macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
 uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
 
 Pri prvom pokretanju baza se sama kreira i popuni testnim podacima.
 API dokumentacija je dostupna na: http://127.0.0.1:8000/docs
@@ -29,9 +31,11 @@ API dokumentacija je dostupna na: http://127.0.0.1:8000/docs
 
 U drugom terminalu:
 
+```
 cd frontend
 npm install
 npm run dev
+```
 
 Aplikacija je dostupna na: http://localhost:5173
 
@@ -88,6 +92,7 @@ npm run dev -- --host
 
 ## Struktura projekta
 
+```
 echotrade/
 ├── backend/
 │   ├── main.py                  # FastAPI rute (oglasi, korisnici, poruke, ocjene, prijave, admin)
@@ -103,7 +108,7 @@ echotrade/
         ├── components/          # pregledi i modali (oglasi, detalji, forma, profil, poruke...)
         ├── main.js
         └── style.css
-
+```
 ## Tablice u bazi
 
 `korisnici`, `oglasi`, `sesije`, `poruke`, `ocjene`, `prijave`, `favoriti`
