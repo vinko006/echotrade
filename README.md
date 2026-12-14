@@ -24,9 +24,6 @@ pip install -r requirements.txt
 uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Pri prvom pokretanju baza se sama kreira i popuni testnim podacima.
-API dokumentacija je dostupna na: http://127.0.0.1:8000/docs
-
 ### 2. Frontend (port 5173)
 
 U drugom terminalu:
@@ -36,9 +33,6 @@ cd frontend
 npm install
 npm run dev
 ```
-
-Aplikacija je dostupna na: http://localhost:5173
-
 ### Pokretanje na lokalnoj mreži (testiranje s mobitela)
 
 Ako aplikaciju otvaraš s telefona ili drugog uređaja na istoj Wi-Fi mreži, pokreni servise s `--host` opcijom i koristi lokalnu IPv4 adresu računala (npr. `192.168.1.x`):
